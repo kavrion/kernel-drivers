@@ -1,0 +1,38 @@
+//! kernel-drivers: PCIe, virtio, NVMe, xHCI and ACPI.
+//!
+//! Layering: `kernel` composes this crate; `kernel-drivers` depends only on
+//! `kernel-abi` and `kernel-core`. No `unsafe` is allowed here: MMIO, DMA and port
+//! I/O live behind safe contracts in `kernel-core`/`arch`.
+//!
+//! Implemented today:
+//! - the bus/device/driver model ([`driver`]);
+//! - PCI BDF addresses, class codes, BARs and the configuration contract
+//!   ([`pci`]);
+//! - virtio split-ring layouts and queue validation ([`virtio`]);
+//! - NVMe command/completion/queue skeletons and Identify Controller
+//!   ([`nvme`]);
+//! - xHCI TRBs, ring cursors and type/completion constants ([`xhci`]);
+//! - RSDP/table-header parsing and ACPI checksum validation ([`acpi`]).
+#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+
+pub mod acpi;
+pub mod driver;
+pub mod nvme;
+pub mod pci;
+pub mod virtio;
+pub mod xhci;
+
+pub use acpi::{Rsdp, TableHeader};
+pub use driver::{
+    Bus, Class, Device, DeviceId, DeviceResources, DmaRegion, Driver, IoRegion, MmioRegion,
+};
+pub use nvme::{
+    Completion, CompletionQueue, CompletionStatus, IdentifyController, NvmeCommand, SubmissionQueue,
+};
+pub use pci::{Bar, PciAddress, PciClass, PciConfig};
+pub use virtio::{
+    AvailRing, QueueLayout, UsedElem, UsedRing, VirtioDevice, VirtioError, VirtioQueue, VirtqDesc,
+};
+pub use xhci::{Ring, Trb, TrbSlot};
+pub use xhci::{completion_code, trb_type};

@@ -1,7 +1,8 @@
 # kernel-drivers — documentación técnica
 
-**Versión:** 0.1 · **Fecha:** 2026-12-07 · **Estado:** esqueletos y
-contratos verificados
+**Versión:** 0.3 · **Fecha:** 2026-12-08 · **Estado:** esqueletos y
+contratos verificados; transporte PCI legacy y virtio-pci legacy; 38 tests de
+host
 
 ---
 
@@ -47,6 +48,9 @@ Los tests de host usan `std` a través de `cfg(test)`.
   dispositivo.
 - `kernel_core::mem::Frame`: base de regiones DMA.
 - `kernel_core::irq::IrqNumber`: IRQ asignada a un dispositivo.
+- `kernel_core::arch::x86_64::port::{inb,inw,inl,outb,outw,outl}`: primitivas
+  seguras de port I/O; el `unsafe` vive en `kernel-core` y los tests de host
+  de esa crate usan stubs.
 
 ---
 
@@ -65,6 +69,12 @@ Los tests de host usan `std` a través de `cfg(test)`.
 - `MmioRegion { phys, virt: Option<VirtAddr>, len }`.
 - `IoRegion { base: u16, len: u16 }`.
 - `DmaRegion { frame: Frame, len }`.
+- `PortIo`: trait de acceso a puertos `inb`/`inw`/`inl` y
+  `outb`/`outw`/`outl`, con `&mut self` porque el port I/O tiene efectos
+  laterales y debe serializarse.
+- `X86PortIo`: implementación de `PortIo` que delega en
+  `kernel_core::arch::x86_64::port`. Los transportes se prueban en host con
+  un fake que implementa el mismo trait, sin ejecutar `in`/`out`.
 
 ### Invariantes
 
@@ -111,14 +121,38 @@ base-tamaño.
 `PciConfig` es el contrato de config space: lecturas/escrituras de 8/16/32
 bits y helpers `vendor_id`, `device_id`, `class` y `header_type`. El
 implementador debe rechazar offsets fuera de `0..4096` y accesos desalineados
-con `InvalidArgument`. El transporte ECAM (MCFG) o `0xCF8/0xCFC` se
-implementa en `arch`.
+con `InvalidArgument`.
+
+### Transporte legacy `0xCF8/0xCFC`
+
+`LegacyPciConfig` implementa `PciConfig` con el mecanismo legacy:
+
+- escribe `PciAddress::config_address(offset)` con el bit 31 (`CONFIG_ADDRESS_ENABLE`)
+  en `CONFIG_ADDRESS_PORT` (`0xCF8`);
+- lee o escribe el dword en `CONFIG_DATA_PORT` (`0xCFC`);
+- para 8/16 bits lee el dword alineado y desplaza/mascara; para escrituras hace
+  read-modify-write;
+- valida `offset < CONFIG_SPACE_SIZE` y la alineación natural (1/2/4) antes de
+  tocar los puertos y devuelve `InvalidArgument` si falla.
+
+El registro legacy solo tiene 6 bits de offset, así que los offsets
+`>= 0x100` se truncan y aliasan la primera página de 256 bytes. El contrato
+`PciConfig` sigue validando contra los 4096 bytes completos; ECAM es el
+transporte correcto para el espacio extendido.
+
+`PortIo` permite mockear el transporte virtio; `LegacyPciConfig` usa
+directamente las primitivas de `kernel_core::arch::x86_64::port` porque sus
+puertos son fijos. Los tests de host solo ejercitan offsets y alineaciones
+inválidas, de modo que nunca ejecutan `in`/`out` reales.
 
 ---
 
 ## 5. Virtio split-ring (`virtio.rs`)
 
 ### Layouts
+
+Solo se modela el **split ring** de virtio 1.0+; los anillos packed no están
+implementados.
 
 - `VirtqDesc`: 16 bytes (`addr:u64`, `len:u32`, `flags:u16`, `next:u16`).
 - `AvailRing<N>`: `flags:u16`, `idx:u16`, `ring:[u16;N]`, `used_event:u16`.
@@ -157,6 +191,47 @@ y solape; `From<VirtioError> for KernelError` lo convierte en
 Constantes incluidas: flags de descriptor, bits de estado, features
 seleccionadas (`INDIRECT_DESC`, `EVENT_IDX`, `VERSION_1`, `ACCESS_PLATFORM`)
 y tipos de dispositivo (net, block, console, rng, gpu, input, filesystem).
+
+### Protocolo virtio-blk (`virtio::blk`)
+
+- IDs PCI: vendor `0x1AF4`, legacy `0x1001`, moderno `0x1042`, subtipo block
+  `2`.
+- Offsets del device config: capacidad low en `0x00`, high en `0x04`.
+- Requests: `REQ_IN=0`, `REQ_OUT=1`, `REQ_FLUSH=4`, `REQ_GET_ID=8`.
+- Estados: `STATUS_OK=0`, `STATUS_IOERR=1`, `STATUS_UNSUPP=2`.
+- Feature bits básicos: barrier, size/seg max, geometry, RO, block size,
+  flush, topology, config WCE y multiqueue.
+- `VirtioBlkReqHeader` es `repr(C)` y mide 16 bytes (`type_:u32`,
+  `reserved:u32`, `sector:u64`), fijado por test de layout.
+
+### Transporte virtio PCI legacy (`virtio_pci.rs`)
+
+`LegacyVirtioPci<P: PortIo>` encapsula un I/O BAR legacy (`io_base`) y un
+backend de puertos. Offsets relativos al BAR:
+
+| Offset | Registro | Ancho |
+|---:|---|---|
+| `0x00` | device features | 32 |
+| `0x04` | driver features | 32 |
+| `0x08` | queue PFN | 32 |
+| `0x0C` | queue size | 16 |
+| `0x0E` | queue select | 16 |
+| `0x10` | queue notify | 16 |
+| `0x12` | device status | 8 |
+| `0x13` | ISR | 8 |
+| `0x14` | device config | variable |
+
+Métodos: `device_features`, `set_driver_features`, `queue_max_size`,
+`set_queue_pfn`, `notify`, `status`/`set_status`, `read_isr`,
+`read_device_config_u32` y `read_capacity_sectors` (u64 little-endian:
+low en device config `0x00` y high en `0x04`).
+
+`queue_max_size` y `set_queue_pfn` escriben primero `QUEUE_SELECT` para elegir
+la cola. Todos los métodos toman `&mut self` porque el port I/O tiene efectos
+laterales; el transporte no implementa `VirtioDevice` (cuyas lecturas toman
+`&self`) y se integra mediante sus métodos tipados. Los tests de host usan
+`MockPortIo` con un mapa de bytes y un registro de operaciones, así que
+verifican la secuencia exacta de accesos sin hardware.
 
 ---
 
@@ -301,15 +376,20 @@ RSDT, XSDT, FACP/FADT, DSDT, APIC/MADT, MCFG, SRAT y SLIT.
 
 ## 10. Tests de host
 
-La suite cubre 29 tests:
+La suite cubre 38 tests:
 
-- PCI: parseo/formato BDF, entradas malformadas, clases, BARs.
+- PCI: parseo/formato BDF, entradas malformadas, clases, BARs, codificación
+  del address legacy con bit de enable/truncación y rechazo de offsets o
+  alineaciones inválidas.
 - ACPI: RSDP v1/v2, firma/checksums/longitudes corruptas, cabecera de tabla,
   MADT con entradas locales/IOAPIC/override/NMI/x2APIC y entradas
   malformadas, MCFG con dos asignaciones y longitud/alineación inválidas,
   FADT con reset/power y tamaño ACPI 1.0, helpers de firma.
 - Virtio: tamaño/offsets de descriptor y anillos, layout de cola, validación
-  de tamaño, alineación y solape.
+  de tamaño, alineación y solape, y layout de `VirtioBlkReqHeader`.
+- Virtio PCI: offsets/IDs legacy, features, capacidad low/high, selección de
+  cola antes de size/PFN, status/ISR/notify y ventana desplazada por
+  `io_base`, todo con `MockPortIo`.
 - NVMe: tamaño 64 de comando y offsets, completion de 16 bytes y decodificación
   de estado, Identify Controller de 4096 bytes, cursores de cola.
 - xHCI: TRB de 16 bytes, offsets, tipo/ciclo, anillo con vuelta de ciclo.
@@ -318,26 +398,35 @@ La suite cubre 29 tests:
 Comandos:
 
 ```bash
-cargo test -p kernel-drivers
-cargo check -p kernel-drivers
+cargo test -p kernel-drivers --offline
+cargo check -p kernel-drivers --target x86_64-unknown-none --offline
+cargo clippy -p kernel-drivers --target x86_64-unknown-none --offline -- -D warnings
 ```
 
-Resultado esperado: 29 tests OK y `check` limpio (los avisos de workspace
-sobre dependencias no usadas provienen del `Cargo.toml` raíz, que no se
-modifica desde esta crate).
+Resultado esperado: 38 tests OK, `check` y `clippy` limpios (los avisos de
+workspace sobre dependencias no usadas provienen del `Cargo.toml` raíz, que no
+se modifica desde esta crate).
+
+`src/acpi.rs` tiene 1184 líneas y supera el límite duro de 800 del estándar 19
+§2.1. Antes de añadir nuevas tablas o responsabilidades debe dividirse en
+`acpi/` (`rsdp`, `header`, `madt`, `mcfg`, `fadt`, `tests`), como se detalla en
+`estructura.md`.
 
 ---
 
 ## 11. Estado y próximos pasos
 
-Implementado: modelo de dispositivo, PCI BDF/clases/BARs/contrato config,
-virtio split-ring y validación de cola, ABI NVMe y esqueletos de cola, TRB y
-cursor de anillo xHCI, RSDP/cabecera ACPI, MADT, MCFG y FADT con checksum.
+Implementado: modelo de dispositivo y `PortIo`, PCI BDF/clases/BARs/contrato
+config, transporte PCI legacy `0xCF8/0xCFC`, virtio split-ring y validación de
+cola, protocolo virtio-blk, transporte virtio PCI legacy sobre `PortIo`, ABI
+NVMe y esqueletos de cola, TRB y cursor de anillo xHCI, RSDP/cabecera ACPI,
+MADT, MCFG y FADT con checksum.
 
 Pendiente:
 
-1. Transporte PCI ECAM/legacy y enumeración real.
-2. Virtio-mmio/virtio-pci, features y notificaciones.
+1. Enumeración PCI real, ECAM (`MCFG`) y decodificación de BARs/MSI-X.
+2. Virtio-mmio, negociación de features y notificaciones con colas reales;
+   integración de `LegacyVirtioPci` con `VirtioDevice`.
 3. NVMe: PRP/SGL, doorbells, admin queue, namespaces.
 4. xHCI: contextos, slots, endpoints, event ring y puertos.
 5. ACPI: RSDT/XSDT y ACPICA o intérprete AML mínimo.

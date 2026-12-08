@@ -144,6 +144,72 @@ pub mod device_type {
     pub const FILESYSTEM: u32 = 26;
 }
 
+/// Virtio block device protocol (`virtio_blk`).
+pub mod blk {
+    /// PCI vendor ID for virtio devices.
+    pub const PCI_VENDOR_ID: u16 = 0x1af4;
+    /// Legacy PCI device ID for virtio-blk (`0x1000 + type - 1`).
+    pub const PCI_DEVICE_ID_LEGACY: u16 = 0x1001;
+    /// Modern PCI device ID for virtio-blk (`0x1040 + type`).
+    pub const PCI_DEVICE_ID_MODERN: u16 = 0x1042;
+    /// PCI subsystem device ID for virtio block devices (`device_type::BLOCK`).
+    pub const PCI_SUBSYSTEM_ID: u16 = 2;
+
+    /// Offset of the capacity low dword in the block device config.
+    pub const CAPACITY_LOW: u16 = 0x00;
+    /// Offset of the capacity high dword in the block device config.
+    pub const CAPACITY_HIGH: u16 = 0x04;
+
+    /// Read request (`VIRTIO_BLK_T_IN`).
+    pub const REQ_IN: u32 = 0;
+    /// Write request (`VIRTIO_BLK_T_OUT`).
+    pub const REQ_OUT: u32 = 1;
+    /// Flush request (`VIRTIO_BLK_T_FLUSH`).
+    pub const REQ_FLUSH: u32 = 4;
+    /// Device ID request (`VIRTIO_BLK_T_GET_ID`).
+    pub const REQ_GET_ID: u32 = 8;
+
+    /// Request completed successfully.
+    pub const STATUS_OK: u8 = 0;
+    /// Request failed with an I/O error.
+    pub const STATUS_IOERR: u8 = 1;
+    /// Request type is not supported by the device.
+    pub const STATUS_UNSUPP: u8 = 2;
+
+    /// Legacy barrier support (`VIRTIO_BLK_F_BARRIER`, legacy only).
+    pub const F_BARRIER: u32 = 1 << 0;
+    /// Maximum segment size is available (`VIRTIO_BLK_F_SIZE_MAX`).
+    pub const F_SIZE_MAX: u32 = 1 << 1;
+    /// Maximum number of segments is available (`VIRTIO_BLK_F_SEG_MAX`).
+    pub const F_SEG_MAX: u32 = 1 << 2;
+    /// Geometry is available (`VIRTIO_BLK_F_GEOMETRY`).
+    pub const F_GEOMETRY: u32 = 1 << 4;
+    /// Device is read-only (`VIRTIO_BLK_F_RO`).
+    pub const F_RO: u32 = 1 << 5;
+    /// Logical block size is available (`VIRTIO_BLK_F_BLK_SIZE`).
+    pub const F_BLK_SIZE: u32 = 1 << 6;
+    /// Flush command is supported (`VIRTIO_BLK_F_FLUSH`).
+    pub const F_FLUSH: u32 = 1 << 9;
+    /// Topology is available (`VIRTIO_BLK_F_TOPOLOGY`).
+    pub const F_TOPOLOGY: u32 = 1 << 10;
+    /// Write cache can be configured (`VIRTIO_BLK_F_CONFIG_WCE`).
+    pub const F_CONFIG_WCE: u32 = 1 << 11;
+    /// Multiple queues are supported (`VIRTIO_BLK_F_MQ`).
+    pub const F_MQ: u32 = 1 << 12;
+
+    /// Fixed 16-byte header that starts every virtio-blk request.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct VirtioBlkReqHeader {
+        /// Request type (`REQ_IN`, `REQ_OUT`, `REQ_FLUSH`, `REQ_GET_ID`).
+        pub type_: u32,
+        /// Reserved, must be zero.
+        pub reserved: u32,
+        /// First 512-byte sector for read and write requests.
+        pub sector: u64,
+    }
+}
+
 /// Errors produced by queue geometry validation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VirtioError {
@@ -438,5 +504,23 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn blk_request_header_is_sixteen_bytes() {
+        use blk::VirtioBlkReqHeader;
+
+        assert_eq!(size_of::<VirtioBlkReqHeader>(), 16);
+        assert_eq!(offset_of!(VirtioBlkReqHeader, type_), 0);
+        assert_eq!(offset_of!(VirtioBlkReqHeader, reserved), 4);
+        assert_eq!(offset_of!(VirtioBlkReqHeader, sector), 8);
+
+        assert_eq!(blk::REQ_IN, 0);
+        assert_eq!(blk::REQ_OUT, 1);
+        assert_eq!(blk::REQ_FLUSH, 4);
+        assert_eq!(blk::REQ_GET_ID, 8);
+        assert_eq!(blk::STATUS_OK, 0);
+        assert_eq!(blk::STATUS_IOERR, 1);
+        assert_eq!(blk::STATUS_UNSUPP, 2);
     }
 }

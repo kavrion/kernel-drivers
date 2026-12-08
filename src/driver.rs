@@ -166,6 +166,54 @@ impl IoRegion {
     }
 }
 
+/// Byte, word and dword I/O-port access.
+///
+/// This trait is the seam between the bus transports and the architecture.
+/// [`X86PortIo`] executes the real `in`/`out` instructions, while host tests
+/// can supply a recording fake. Every method takes `&mut self` because port
+/// I/O has side effects and must be serialized.
+pub trait PortIo {
+    fn inb(&mut self, port: u16) -> u8;
+    fn inw(&mut self, port: u16) -> u16;
+    fn inl(&mut self, port: u16) -> u32;
+    fn outb(&mut self, port: u16, value: u8);
+    fn outw(&mut self, port: u16, value: u16);
+    fn outl(&mut self, port: u16, value: u32);
+}
+
+/// [`PortIo`] backend for x86_64.
+///
+/// Delegates to the safe port wrappers in `kernel_core::arch::x86_64::port`,
+/// which own the only `unsafe` block needed to execute `in`/`out`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct X86PortIo;
+
+impl PortIo for X86PortIo {
+    fn inb(&mut self, port: u16) -> u8 {
+        kernel_core::arch::x86_64::port::inb(port)
+    }
+
+    fn inw(&mut self, port: u16) -> u16 {
+        kernel_core::arch::x86_64::port::inw(port)
+    }
+
+    fn inl(&mut self, port: u16) -> u32 {
+        kernel_core::arch::x86_64::port::inl(port)
+    }
+
+    fn outb(&mut self, port: u16, value: u8) {
+        kernel_core::arch::x86_64::port::outb(port, value);
+    }
+
+    fn outw(&mut self, port: u16, value: u16) {
+        kernel_core::arch::x86_64::port::outw(port, value);
+    }
+
+    fn outl(&mut self, port: u16, value: u32) {
+        kernel_core::arch::x86_64::port::outl(port, value);
+    }
+}
+
 /// A physically contiguous DMA window expressed in frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DmaRegion {

@@ -7,6 +7,7 @@
 use core::fmt;
 use core::str::FromStr;
 
+use kernel_core::arch::x86_64::port::{inl, outl};
 use kernel_core::mem::PhysAddr;
 use kernel_core::{KernelError, KernelResult};
 
@@ -14,6 +15,15 @@ use crate::driver::Class;
 
 /// Size of the PCI configuration space per function.
 pub const CONFIG_SPACE_SIZE: u16 = 4096;
+
+/// Legacy PCI configuration address port (`0xCF8`).
+pub const CONFIG_ADDRESS_PORT: u16 = 0xcf8;
+
+/// Legacy PCI configuration data port (`0xCFC`).
+pub const CONFIG_DATA_PORT: u16 = 0xcfc;
+
+/// Enable bit (`bit 31`) of the legacy configuration address register.
+pub const CONFIG_ADDRESS_ENABLE: u32 = 1 << 31;
 
 /// Largest PCI device number on a bus.
 pub const MAX_DEVICE: u8 = 31;
@@ -271,6 +281,90 @@ pub trait PciConfig {
     }
 }
 
+/// Check that a configuration access is inside the space and naturally
+/// aligned. `alignment` must be a power of two.
+const fn check_access(offset: u16, alignment: u16) -> KernelResult<()> {
+    if offset >= CONFIG_SPACE_SIZE || offset & (alignment - 1) != 0 {
+        return Err(KernelError::InvalidArgument);
+    }
+    Ok(())
+}
+
+/// Legacy `0xCF8/0xCFC` configuration-space transport.
+///
+/// Only the first 256 bytes of configuration space are reachable through this
+/// mechanism: [`PciAddress::config_address`] truncates the offset to the
+/// register's 6-bit dword index, so offsets `>= 0x100` alias the first page.
+/// The [`PciConfig`] contract still validates offsets against
+/// [`CONFIG_SPACE_SIZE`] and rejects unaligned accesses before touching the
+/// ports.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LegacyPciConfig;
+
+impl LegacyPciConfig {
+    /// Value written to [`CONFIG_ADDRESS_PORT`] for one dword access.
+    const fn address(address: PciAddress, offset: u16) -> u32 {
+        address.config_address((offset & 0xfc) as u8) | CONFIG_ADDRESS_ENABLE
+    }
+
+    fn read_dword(address: PciAddress, offset: u16) -> u32 {
+        outl(CONFIG_ADDRESS_PORT, Self::address(address, offset));
+        inl(CONFIG_DATA_PORT)
+    }
+
+    fn write_dword(address: PciAddress, offset: u16, value: u32) {
+        outl(CONFIG_ADDRESS_PORT, Self::address(address, offset));
+        outl(CONFIG_DATA_PORT, value);
+    }
+}
+
+impl PciConfig for LegacyPciConfig {
+    fn read8(&self, address: PciAddress, offset: u16) -> KernelResult<u8> {
+        check_access(offset, 1)?;
+        let base = offset & !0x03;
+        let shift = u32::from(offset & 0x03) * 8;
+        Ok((Self::read_dword(address, base) >> shift) as u8)
+    }
+
+    fn read16(&self, address: PciAddress, offset: u16) -> KernelResult<u16> {
+        check_access(offset, 2)?;
+        let base = offset & !0x03;
+        let shift = u32::from(offset & 0x02) * 8;
+        Ok((Self::read_dword(address, base) >> shift) as u16)
+    }
+
+    fn read32(&self, address: PciAddress, offset: u16) -> KernelResult<u32> {
+        check_access(offset, 4)?;
+        Ok(Self::read_dword(address, offset))
+    }
+
+    fn write8(&mut self, address: PciAddress, offset: u16, value: u8) -> KernelResult<()> {
+        check_access(offset, 1)?;
+        let base = offset & !0x03;
+        let shift = u32::from(offset & 0x03) * 8;
+        let mask = 0xffu32 << shift;
+        let old = Self::read_dword(address, base);
+        Self::write_dword(address, base, (old & !mask) | (u32::from(value) << shift));
+        Ok(())
+    }
+
+    fn write16(&mut self, address: PciAddress, offset: u16, value: u16) -> KernelResult<()> {
+        check_access(offset, 2)?;
+        let base = offset & !0x03;
+        let shift = u32::from(offset & 0x02) * 8;
+        let mask = 0xffffu32 << shift;
+        let old = Self::read_dword(address, base);
+        Self::write_dword(address, base, (old & !mask) | (u32::from(value) << shift));
+        Ok(())
+    }
+
+    fn write32(&mut self, address: PciAddress, offset: u16, value: u32) -> KernelResult<()> {
+        check_access(offset, 4)?;
+        Self::write_dword(address, offset, value);
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -334,5 +428,76 @@ mod tests {
         assert!(Bar::io(0x11, 0x10).is_err());
         assert!(Bar::io(0x10, 0x3).is_err());
         assert!(Bar::None.is_none());
+    }
+
+    #[test]
+    fn legacy_config_address_sets_enable_and_truncates_offset() {
+        let address = PciAddress::new(0x0a, 0x1b, 7).unwrap();
+        let encoded = LegacyPciConfig::address(address, 0x10);
+        assert_eq!(encoded & CONFIG_ADDRESS_ENABLE, CONFIG_ADDRESS_ENABLE);
+        assert_eq!(encoded & 0x0000_00fc, 0x10);
+        assert_eq!((encoded >> 16) & 0xff, 0x0a);
+        assert_eq!((encoded >> 11) & 0x1f, 0x1b);
+        assert_eq!((encoded >> 8) & 0x07, 7);
+
+        // The legacy register only has six offset bits; 0x104 aliases 0x04.
+        let truncated = LegacyPciConfig::address(address, 0x104);
+        assert_eq!(truncated & CONFIG_ADDRESS_ENABLE, CONFIG_ADDRESS_ENABLE);
+        assert_eq!(truncated & 0xfc, 0x04);
+        assert_eq!(truncated & !0xff, encoded & !0xff);
+    }
+
+    #[test]
+    fn legacy_transport_rejects_bad_offsets_and_alignment() {
+        let mut config = LegacyPciConfig;
+        let address = PciAddress::new(0, 0, 0).unwrap();
+        assert_eq!(
+            config.read8(address, CONFIG_SPACE_SIZE),
+            Err(KernelError::InvalidArgument)
+        );
+        assert_eq!(
+            config.read16(address, CONFIG_SPACE_SIZE),
+            Err(KernelError::InvalidArgument)
+        );
+        assert_eq!(
+            config.read32(address, CONFIG_SPACE_SIZE),
+            Err(KernelError::InvalidArgument)
+        );
+        assert_eq!(config.read16(address, 1), Err(KernelError::InvalidArgument));
+        assert_eq!(
+            config.read16(address, 0x1ff),
+            Err(KernelError::InvalidArgument)
+        );
+        assert_eq!(config.read32(address, 1), Err(KernelError::InvalidArgument));
+        assert_eq!(config.read32(address, 2), Err(KernelError::InvalidArgument));
+        assert_eq!(
+            config.read32(address, 0x1fe),
+            Err(KernelError::InvalidArgument)
+        );
+
+        assert_eq!(
+            config.write8(address, CONFIG_SPACE_SIZE, 0),
+            Err(KernelError::InvalidArgument)
+        );
+        assert_eq!(
+            config.write16(address, CONFIG_SPACE_SIZE, 0),
+            Err(KernelError::InvalidArgument)
+        );
+        assert_eq!(
+            config.write32(address, CONFIG_SPACE_SIZE, 0),
+            Err(KernelError::InvalidArgument)
+        );
+        assert_eq!(
+            config.write16(address, 3, 0),
+            Err(KernelError::InvalidArgument)
+        );
+        assert_eq!(
+            config.write32(address, 2, 0),
+            Err(KernelError::InvalidArgument)
+        );
+        assert_eq!(
+            config.write32(address, 0x1fe, 0),
+            Err(KernelError::InvalidArgument)
+        );
     }
 }

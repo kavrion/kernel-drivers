@@ -18,14 +18,19 @@ drivers.
 ## Interfaz pública
 
 - `driver`: `Bus`, `Class`, `DeviceId`, `Device`, `DeviceResources`,
-  `MmioRegion`, `IoRegion`, `DmaRegion` y el trait `Driver` con
-  `matches`/`probe`/`remove`/`suspend`/`resume`.
+  `MmioRegion`, `IoRegion`, `DmaRegion`, el trait `Driver` con
+  `matches`/`probe`/`remove`/`suspend`/`resume`, y el eje de puertos
+  `PortIo`/`X86PortIo`.
 - `pci`: `PciAddress` (parseo y formato `bb:dd.f`, rechazo de BDF malformado),
-  `PciClass`, `Bar` decodificado y el trait `PciConfig` para config space.
+  `PciClass`, `Bar` decodificado, el trait `PciConfig` para config space y
+  `LegacyPciConfig` como transporte `0xCF8/0xCFC`.
 - `virtio`: `VirtqDesc`, `AvailRing<N>`, `UsedRing<N>`, `UsedElem`,
   `QueueLayout`, `VirtioQueue` con validación de tamaño/alineación/overflow/
-  solape, `VirtioError`, `VirtioDevice` y constantes de estado, features y
-  tipos de dispositivo.
+  solape, `VirtioError`, `VirtioDevice`, constantes de estado, features y
+  tipos de dispositivo, y el protocolo `virtio::blk` (IDs PCI, tipos de
+  request, estados, feature bits y `VirtioBlkReqHeader` de 16 bytes).
+- `virtio_pci`: `LegacyVirtioPci<P: PortIo>` con offsets legacy, features,
+  selección de cola, PFN, notify, status/ISR y capacidad en sectores.
 - `nvme`: `NvmeCommand` (64 bytes), `Completion`, `CompletionStatus`,
   `SubmissionQueue`, `CompletionQueue`, `IdentifyController` (4096 bytes) y
   constantes de opcodes/CNS/status.
@@ -46,10 +51,11 @@ Sin crates externos. `no_std` fuera de tests; no se necesita `alloc`.
 ## Estado
 
 - Modelo de dispositivo y recursos acotados: implementado.
-- PCI: direcciones, clases, BARs y contrato de config space; transporte
-  ECAM/legacy pendiente en `arch`.
-- Virtio: geometría split-ring y validación de colas; transporte y
-  negociación de features pendientes.
+- PCI: direcciones, clases, BARs, contrato de config space y transporte
+  legacy `0xCF8/0xCFC`; enumeración real y ECAM pendientes.
+- Virtio: geometría split-ring, validación de colas, protocolo virtio-blk y
+  transporte PCI legacy sobre `PortIo`; virtio-mmio, features modernas y
+  notificaciones con colas reales pendientes.
 - NVMe: ABI de comando/completion, esqueleto de colas e Identify Controller;
   transporte, PRP/SGL y MSI-X pendientes.
 - xHCI: TRB, cursores de anillo y constantes; contextos, slots, endpoints y
@@ -57,25 +63,34 @@ Sin crates externos. `no_std` fuera de tests; no se necesita `alloc`.
 - ACPI: RSDP v1/v2, cabecera de tabla, MADT, MCFG y FADT con validación de
   firma, longitud y checksum; RSDT/XSDT y AML pendientes.
 - Sin drivers funcionales todavía: no hay MMIO ni DMA reales en esta crate.
+- La suite de host suma 38 tests. `src/acpi.rs` (1184 líneas) queda pendiente
+  de dividir según `docs/estructura.md`.
 
 ## Cómo probar
 
 ```bash
-cargo test -p kernel-drivers
-cargo check -p kernel-drivers
+cargo test -p kernel-drivers --offline
+cargo check -p kernel-drivers --target x86_64-unknown-none --offline
+cargo clippy -p kernel-drivers --target x86_64-unknown-none --offline -- -D warnings
 ```
 
 ## Próximos pasos
 
-1. Implementar el transporte PCI ECAM/legacy en `arch` y un `PciConfig`
-   sobre él; enumeración y decodificación de BARs/MSI-X.
-2. Añadir transporte virtio-mmio y virtio-pci, negociación de features y
-   notificaciones de cola.
+1. Enumerar el bus PCI con `LegacyPciConfig`, decodificar BARs/MSI-X y añadir
+   ECAM (`MCFG`) sobre `PhysAddr`.
+2. Completar virtio-pci: negociación de features, colas reales y virtio-mmio;
+   integrar `LegacyVirtioPci` con `VirtioDevice`.
 3. Completar NVMe: PRP lists, doorbells, admin queue e Identify Namespace.
 4. Completar xHCI: contextos, slots, endpoints, event ring y puertos.
 5. RSDT/XSDT y ACPICA o intérprete AML mínimo.
 6. DMA coherente/streaming con IOMMU opcional y validación de descriptores.
 7. Tests de fuzz para descriptores/rings y pruebas QEMU de virtio/NVMe/xHCI.
+
+## Documentación
+
+- `docs/README.md`: índice, propósito, estado y por dónde empezar.
+- `docs/tecnica.md`: contratos, layouts y comportamiento de cada módulo.
+- `docs/estructura.md`: árbol de `src/`, responsabilidades, tests y límites.
 
 ## License
 
@@ -83,5 +98,6 @@ GPL-3.0-or-later. Copyright (C) 2026 xscriptor <x@xscriptor.com>. See `LICENSE`.
 
 ## Workspace
 
-This repository is part of the Kavrion kernel workspace. Cross-repo crates use
-sibling path dependencies (`../kernel-*`); check out the full workspace to build.
+Este repositorio forma parte del workspace del kernel Kavrion. Los crates entre
+repos usan dependencias de path hermanas (`../kernel-*`); clona el workspace
+completo para compilar.

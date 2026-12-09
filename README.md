@@ -88,9 +88,19 @@ cargo clippy -p kernel-drivers --target x86_64-unknown-none --offline -- -D warn
 
 ## Documentación
 
-- `docs/README.md`: índice, propósito, estado y por dónde empezar.
-- `docs/tecnica.md`: contratos, layouts y comportamiento de cada módulo.
-- `docs/estructura.md`: árbol de `src/`, responsabilidades, tests y límites.
+- [`docs/README.md`](docs/README.md): portal, propósito, estado y por dónde
+  empezar.
+- [`docs/tecnica.md`](docs/tecnica.md): índice breve de los dominios técnicos.
+- [`docs/tecnica/01-modelo-y-pci.md`](docs/tecnica/01-modelo-y-pci.md): modelo
+  de dispositivo, recursos y PCI/PCIe.
+- [`docs/tecnica/02-virtio.md`](docs/tecnica/02-virtio.md): split-ring,
+  virtio-blk y transporte PCI legacy.
+- [`docs/tecnica/03-nvme-xhci-acpi.md`](docs/tecnica/03-nvme-xhci-acpi.md):
+  NVMe, xHCI y ACPI.
+- [`docs/tecnica/04-errores-tests-estado.md`](docs/tecnica/04-errores-tests-estado.md):
+  errores, tests, estado y próximos pasos.
+- [`docs/estructura.md`](docs/estructura.md): árbol de `src/`, responsabilidades,
+  tests y límites.
 
 ## License
 

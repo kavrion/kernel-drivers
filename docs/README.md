@@ -1,54 +1,149 @@
 # kernel-drivers — documentación
 
-Índice de la documentación de `kernel-drivers`, el crate de contratos y
-esqueletos de drivers de hardware del kernel.
+Esta carpeta documenta `kernel-drivers`, el crate de contratos y esqueletos de
+drivers de hardware del kernel: modelo de bus/dispositivo/driver, PCI/PCIe,
+virtio, NVMe, xHCI y ACPI. El portal no repite el diseño de los documentos
+técnicos ni el árbol de `estructura.md`; ayuda a localizar el contrato, el
+módulo y la prueba que corresponden a cada cambio.
 
-## Propósito
+## Qué es esta carpeta y cómo usarla
 
-`kernel-drivers` fija los contratos seguros y los layouts ABI sobre los que se
-construirán los drivers reales: modelo de bus/dispositivo/driver, PCI/PCIe,
-virtio, NVMe, xHCI y ACPI. No programa MMIO ni DMA; esas piezas viven en
-`kernel-core`/`arch` y en `kernel`, que compone los drivers. No contiene
-`unsafe`, no usa `alloc` y no tiene crates externos.
+`docs/` se organiza en cuatro niveles:
 
-## Estado actual
+| Nivel | Documento | Rol |
+|---|---|---|
+| Portal | `README.md` (este archivo) | Navegación, mapa por tareas y estado resumido. |
+| Índice | [`tecnica.md`](tecnica.md) | Tabla de dominios y criterio para elegir cada uno. |
+| Detalle | [`tecnica/01-modelo-y-pci.md`](tecnica/01-modelo-y-pci.md), [`02-virtio.md`](tecnica/02-virtio.md), [`03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md), [`04-errores-tests-estado.md`](tecnica/04-errores-tests-estado.md) | Contratos, layouts ABI, comportamiento y límites por dominio. |
+| Estructura | [`estructura.md`](estructura.md) | Organización de `src/`, mapa de módulos y límites de dependencia. |
 
-- Modelo de dispositivo, recursos acotados y eje `PortIo`/`X86PortIo`:
-  implementados.
-- PCI: direcciones BDF, clases, BARs, contrato `PciConfig` y transporte legacy
-  `0xCF8/0xCFC`; enumeración real y ECAM pendientes.
-- Virtio: split-ring, validación de colas, protocolo virtio-blk y transporte
-  PCI legacy sobre `PortIo`; virtio-mmio y colas reales pendientes.
-- NVMe: comando/completion, esqueletos de colas e Identify Controller;
-  transporte, PRP/SGL y MSI-X pendientes.
-- xHCI: TRB, cursor de anillo y constantes; contextos, slots, endpoints y
-  puertos pendientes.
-- ACPI: RSDP v1/v2, cabecera, MADT, MCFG y FADT con validación de firma,
-  longitud y checksum; RSDT/XSDT y AML pendientes.
-- 38 tests de host.
-- Deuda de estructura: `src/acpi.rs` tiene 1184 líneas y supera el límite duro
-  de 800; debe dividirse en `acpi/` antes de añadir tablas o responsabilidades.
+Rutas de lectura recomendadas:
 
-## Por dónde empezar
-
-1. `../README.md`: propósito, interfaz pública, estado y comandos.
-2. `tecnica.md`: contratos, layouts y comportamiento de cada módulo.
-3. `estructura.md`: árbol de `src/`, mapa de módulos, dónde añadir código y
-   límites del repo.
-
-Si vas a **consumir** un contrato o comprobar un layout, empieza por
-`tecnica.md`. Si vas a **añadir** un driver, un parser o un test, empieza por
-`estructura.md`.
-
-## Documentos
-
-| Documento | Contenido |
+| Perfil | Orden |
 |---|---|
-| `../README.md` | Resumen del crate, interfaz pública y comandos de build/test. |
-| `tecnica.md` | Modelo de dispositivo, PCI, virtio, NVMe, xHCI y ACPI. |
-| `estructura.md` | Árbol de `src/`, mapa de módulos, tests y límites de dependencia. |
+| Consumir un contrato desde `kernel` | `../README.md` → `tecnica/01-modelo-y-pci.md` a `tecnica/03-nvme-xhci-acpi.md` → el módulo de `../src/` |
+| Añadir un driver o un transporte | `estructura.md` §4 → `tecnica/01-modelo-y-pci.md`/`tecnica/02-virtio.md` → tests del módulo |
+| Implementar PCI real | `tecnica/01-modelo-y-pci.md` §PCI/PCIe → `../src/pci.rs` y `../src/acpi.rs` |
+| Revisar deuda y límites | `tecnica/04-errores-tests-estado.md` → `estructura.md` §6-§7 |
 
-## Verificación
+Convenciones: documentación en español; identificadores y comentarios técnicos
+en inglés; `#![forbid(unsafe_code)]`; sin `alloc` fuera de tests y sin crates
+externos.
+
+## Inventario de documentos
+
+| Documento | Propósito | Contenido | Cuándo usarlo | Secciones clave |
+|---|---|---|---|---|
+| [`../README.md`](../README.md) | Resumen del crate | Propósito, capa, interfaz pública, estado, comandos y próximos pasos | Primera consulta o para ver la API exportada | Interfaz pública, Estado, Cómo probar |
+| [`tecnica.md`](tecnica.md) | Índice técnico | Tabla de dominios y regla de lectura | Para elegir el documento de detalle | Documentos, Regla de lectura |
+| [`tecnica/01-modelo-y-pci.md`](tecnica/01-modelo-y-pci.md) | Modelo y PCI | Modelo de dispositivo, recursos, `PortIo`, direcciones/clases/BARs y config space legacy | Antes de añadir un driver o tocar PCI | Modelo, Invariantes, PCI/PCIe |
+| [`tecnica/02-virtio.md`](tecnica/02-virtio.md) | Virtio | Split-ring, validación de colas, virtio-blk y transporte PCI legacy | Antes de implementar o validar virtio | Layouts, Validación, virtio-blk |
+| [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) | NVMe, xHCI y ACPI | Comandos/colas NVMe, TRB/anillo xHCI y parsers ACPI | Antes de ampliar un protocolo de hardware | NVMe, xHCI, ACPI |
+| [`tecnica/04-errores-tests-estado.md`](tecnica/04-errores-tests-estado.md) | Calidad y estado | Errores, estilo, tests host, comandos y próximos pasos | Para validar un cambio o revisar deuda | Errores, Tests, Estado |
+| [`estructura.md`](estructura.md) | Organización del crate | Árbol de `src/`, responsabilidad por archivo, mapa de módulos, dónde añadir código, tests y límites | Antes de añadir un módulo, constante o test | §2 Responsabilidad por archivo, §3 Mapa de módulos, §4 Dónde añadir código, §6 Qué no debe entrar, §7 Límites |
+| `README.md` | Portal de navegación | Inventario, tareas, módulos, contratos, tests y deuda | Para orientarse rápido | Este documento |
+
+Referencias primarias fuera de `docs/`:
+[`../src/lib.rs`](../src/lib.rs) (módulos y re-exports),
+[`../Cargo.toml`](../Cargo.toml) (dependencias) y los módulos de `../src/`.
+
+## Mapa orientado a tareas
+
+| Quiero... | Documento y sección | Código | Verificación |
+|---|---|---|---|
+| Añadir un driver nuevo | `estructura.md` §4 «Nuevo driver» | `../src/driver.rs` (`Driver`, `Device`, `DeviceResources`), `../src/lib.rs` | `driver::tests`; `cargo test -p kernel-drivers --offline` |
+| Entender el match de un dispositivo | [`tecnica/01-modelo-y-pci.md`](tecnica/01-modelo-y-pci.md) §modelo | `../src/driver.rs` (`DeviceId`, `Driver::matches`, `id_table`) | `driver::tests` |
+| Asignar MMIO, I/O, DMA o IRQ | [`tecnica/01-modelo-y-pci.md`](tecnica/01-modelo-y-pci.md) §invariantes | `../src/driver.rs` (`set_mmio`, `set_io`, `set_dma`, `set_irq`) | `driver::tests` |
+| Parsear una dirección PCI | [`tecnica/01-modelo-y-pci.md`](tecnica/01-modelo-y-pci.md) §PCI/PCIe | `../src/pci.rs` (`PciAddress`, `FromStr`, `Display`) | `pci::tests` |
+| Leer config space legacy | [`tecnica/01-modelo-y-pci.md`](tecnica/01-modelo-y-pci.md) §PCI/PCIe | `../src/pci.rs` (`PciConfig`, `LegacyPciConfig`) | `pci::tests`; `virtio-smoke.py` |
+| Implementar ECAM | [`tecnica/01-modelo-y-pci.md`](tecnica/01-modelo-y-pci.md) §PCI/PCIe; [`tecnica/04-errores-tests-estado.md`](tecnica/04-errores-tests-estado.md) §estado | `../src/pci.rs` (`PciConfig`), `../src/acpi.rs` (`Mcfg`) | `pci::tests`, `acpi::tests`; pendiente de driver real |
+| Construir o validar una virtqueue | [`tecnica/02-virtio.md`](tecnica/02-virtio.md) §split-ring | `../src/virtio.rs` (`VirtioQueue`, `QueueLayout`, `VirtioError`) | `virtio::tests` |
+| Añadir un dispositivo virtio | [`tecnica/02-virtio.md`](tecnica/02-virtio.md) §virtio | `../src/virtio.rs` (`device_type`, submódulos como `virtio::blk`) | `virtio::tests`; `virtio-smoke.py` para blk |
+| Añadir virtio-net | [`tecnica/02-virtio.md`](tecnica/02-virtio.md) §virtio; [`tecnica/04-errores-tests-estado.md`](tecnica/04-errores-tests-estado.md) §estado | No existe hoy: habría que crear `virtio::net` y el transporte en `../src/virtio.rs`/`virtio_pci.rs`; el `NetDevice` que implementa el trait de `kernel-net` se compone en `kernel` | Sin test ni smoke actual; el futuro smoke iría en `kernel-tests` |
+| Implementar una request virtio-blk | [`tecnica/02-virtio.md`](tecnica/02-virtio.md) §virtio-blk | `../src/virtio.rs` (`virtio::blk`, `VirtioBlkReqHeader`) | `virtio::tests`; `virtio-smoke.py` |
+| Añadir un comando NVMe | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §NVMe | `../src/nvme.rs` (`NvmeCommand`, opcodes, colas) | `nvme::tests`; sin smoke QEMU |
+| Implementar un anillo xHCI | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §xHCI | `../src/xhci.rs` (`Trb`, `Ring`, `TrbSlot`) | `xhci::tests`; sin smoke QEMU |
+| Parsear MADT, MCFG o FADT | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §ACPI | `../src/acpi.rs` (`Madt`, `Mcfg`, `Fadt`) | `acpi::tests`; `boot-smoke.sh` de forma indirecta |
+| Añadir una tabla ACPI | `estructura.md` §4 y §7 | `../src/acpi.rs`; dividir en `acpi/` antes de añadir responsabilidades | `acpi::tests` |
+| Escribir tests con puertos simulados | `estructura.md` §4 «Nuevos tests» | `../src/virtio_pci.rs` (`MockPortIo`) | `cargo test -p kernel-drivers --offline` |
+
+## Mapa de módulos
+
+| Módulo | Archivo | Responsabilidad | API pública principal | Tests host |
+|---|---|---|---|---:|
+| `driver` | [`driver.rs`](../src/driver.rs) | Modelo de bus/dispositivo/driver, identidad, recursos acotados y eje de port I/O | `Bus`, `Class`, `DeviceId`, `Device`, `DeviceResources`, `MmioRegion`, `IoRegion`, `DmaRegion`, `PortIo`, `X86PortIo`, `Driver`, `MAX_REGIONS` | 2 |
+| `pci` | [`pci.rs`](../src/pci.rs) | Direcciones BDF, clases, BARs, contrato de config space y transporte legacy | `PciAddress`, `PciClass`, `Bar`, `PciConfig`, `LegacyPciConfig`, constantes `CONFIG_*` | 6 |
+| `virtio` | [`virtio.rs`](../src/virtio.rs) | Geometría split-ring, validación de colas, contrato de dispositivo y protocolo virtio-blk | `VirtqDesc`, `AvailRing`, `UsedRing`, `UsedElem`, `QueueLayout`, `VirtioQueue`, `VirtioDevice`, `virtio::blk` | 4 |
+| `virtio_pci` | [`virtio_pci.rs`](../src/virtio_pci.rs) | Transporte virtio PCI legacy sobre un backend `PortIo` | `LegacyVirtioPci<P>`, módulo `legacy` con offsets de registro | 6 |
+| `nvme` | [`nvme.rs`](../src/nvme.rs) | ABI de comando/completion, esqueletos de colas e Identify Controller | `NvmeCommand`, `Completion`, `CompletionStatus`, `SubmissionQueue`, `CompletionQueue`, `IdentifyController` | 4 |
+| `xhci` | [`xhci.rs`](../src/xhci.rs) | TRB de 16 bytes, constantes y cursor de anillo | `Trb`, `TrbSlot`, `Ring`, `trb_type`, `completion_code` | 2 |
+| `acpi` | [`acpi.rs`](../src/acpi.rs) | Descubrimiento ACPI y tablas estáticas de F0.1 | `Rsdp`, `TableHeader`, `Madt`/`MadtEntry`, `Mcfg`/`McfgEntry`, `Fadt`, `GenericAddress`, helpers de checksum/firma | 14 |
+
+Total actual: **38 tests de host**.
+
+## Contratos con el kernel y reglas de dependencia
+
+Dependencias del crate:
+
+```text
+kernel-drivers -> kernel-abi   (errno)
+               -> kernel-core  (KernelError, KernelResult, mem, irq, port I/O)
+```
+
+Tipos compartidos que usa el crate:
+
+- `kernel_core::mem::{PhysAddr, VirtAddr, Frame, PAGE_SIZE}` para BARs, colas,
+  anillos y regiones DMA.
+- `kernel_core::irq::IrqNumber` para la IRQ asignada a un dispositivo.
+- `kernel_core::arch::x86_64::port::{inb, inw, inl, outb, outw, outl}` como
+  primitivas seguras; el `unsafe` vive en `kernel-core`.
+
+Contratos que no deben romperse:
+
+- `DeviceResources` es acotado y sin asignación dinámica: hasta
+  `MAX_REGIONS = 6` ventanas MMIO, I/O y DMA, más una IRQ opcional. Los
+  setters rechazan longitud cero, overflow, slots ocupados y solapes.
+- `Driver::probe` no asume orden global y debe liberar recursos en `remove`.
+  `suspend`/`resume` devuelven `NotSupported` por defecto.
+- `PortIo` toma `&mut self` porque el port I/O tiene efectos laterales y debe
+  serializarse. `X86PortIo` es el backend real; los tests usan un fake.
+- `PciConfig` valida offsets `0..4096` y alineación natural. El mecanismo
+  legacy solo tiene 6 bits de offset: los offsets `>= 0x100` se truncan y
+  aliasan la primera página de 256 bytes; ECAM es el transporte correcto para
+  el espacio extendido.
+- `VirtioQueue` exige tamaño potencia de dos en `1..=32768`, alineaciones
+  16/2/4, direcciones no nulas, sin overflow y sin solapes.
+- `LegacyVirtioPci` es un transporte con métodos tipados; no implementa
+  `VirtioDevice` porque sus operaciones toman `&mut self`.
+- `NvmeCommand` mide 64 bytes, `Completion` 16 bytes y `IdentifyController`
+  4096 bytes; los layouts están fijados por tests.
+- `Trb` mide 16 bytes; `Ring` es un cursor acotado sobre una región DMA, sin
+  almacenar los TRB.
+- Los parsers ACPI validan firma, longitud y checksum; ninguna longitud del
+  firmware se usa sin comprobar límites.
+
+Integración con `kernel`:
+
+- `kernel/src/virtio_blk.rs` y `kernel/src/virtio_rng.rs` componen drivers
+  reales con `LegacyVirtioPci` y `X86PortIo`; las colas, el DMA y el polling
+  viven en `kernel`, no en este crate.
+- `kernel` usa los parsers ACPI durante el arranque para RSDP, MADT, MCFG y
+  FADT.
+- En esta crate no hay ningún driver funcional: solo contratos, transporte
+  legacy y esqueletos.
+
+Reglas de dependencia:
+
+- Prohibido depender de `kernel`, `kernel-fs`, `kernel-net`, `kernel-gfx`,
+  `kernel-user` o `kernel-tools`.
+- Sin `unsafe`, sin `alloc` fuera de tests y sin crates externos.
+- Sin programación directa de MMIO, DMA, doorbells, PRP/SGL o handlers IRQ.
+- Sin composición de drivers, orden de arranque ni exposición en `/sys`; eso
+  pertenece a `kernel`.
+
+## Tests host y smokes QEMU
+
+Comandos locales:
 
 ```bash
 cargo test -p kernel-drivers --offline
@@ -56,5 +151,87 @@ cargo check -p kernel-drivers --target x86_64-unknown-none --offline
 cargo clippy -p kernel-drivers --target x86_64-unknown-none --offline -- -D warnings
 ```
 
-Los tests son de host; las pruebas con hardware o QEMU viven en
-`kernel-tests`, no en este repo.
+Cobertura de host: PCI BDF/clases/BARs/config legacy, virtio split-ring y
+virtio-blk, transporte virtio PCI con `MockPortIo`, ABI y colas NVMe, TRB y
+anillo xHCI, RSDP/MADT/MCFG/FADT y modelo de dispositivo.
+
+Smokes relevantes, desde la raíz del workspace:
+
+```bash
+python3 repos/kernel-tests/qemu/virtio-smoke.py esp
+bash repos/kernel-tests/qemu/boot-smoke.sh esp
+bash repos/kernel-tests/qemu/matrix-smoke.sh
+```
+
+| Smoke | Qué valida | Relación con este crate |
+|---|---|---|
+| `virtio-smoke.py` | virtio-blk legacy de lectura y virtio-rng; exige capacidad, self-test del sector 0 y `kernel: virtio-rng ok` | Ejercita `LegacyVirtioPci` y las constantes de `virtio::blk` a través de los drivers de `kernel` |
+| `boot-smoke.sh` | Arranque UEFI, ACPI/APIC, timer y consola | Ejercita los parsers ACPI y la inicialización temprana |
+| `matrix-smoke.sh` | Matriz completa; `VIRTIO=1` por defecto | Orquesta virtio y el resto de smokes |
+
+No hay smoke QEMU de NVMe, xHCI ni virtio-net. Los tests de host con
+`MockPortIo` verifican la secuencia exacta de accesos sin ejecutar `in`/`out`
+reales.
+
+## Límites, deuda y próximos pasos
+
+Límites actuales:
+
+- PCI: no hay enumeración real ni ECAM; la lectura de BARs desde config space
+  y MSI-X está pendiente. Solo existen direcciones, clases, BARs tipados,
+  contrato de config y transporte legacy.
+- Virtio: solo split-ring (sin anillos packed) y transporte PCI legacy con
+  página de features de 32 bits. No hay virtio-mmio, negociación moderna de
+  features, virtio-net ni virtio-fs/9p.
+- NVMe: solo ABI y esqueletos de colas; sin doorbells, PRP/SGL, admin queue,
+  namespaces ni MSI-X.
+- xHCI: solo TRB, constantes y cursor de anillo; sin contextos, slots,
+  endpoints, event ring ni puertos.
+- ACPI: solo RSDP, cabecera, MADT, MCFG y FADT; sin recorrido RSDT/XSDT ni
+  intérprete AML.
+- No hay DMA/IOMMU real ni validación de descriptores de hardware.
+- `src/acpi.rs` tiene 1184 líneas y supera el límite duro de 800; debe dividirse
+  en `acpi/` (`rsdp`, `header`, `madt`, `mcfg`, `fadt`, `tests`) antes de añadir
+  nuevas tablas o responsabilidades.
+
+Deuda y próximos pasos coherentes con F3:
+
+1. Enumeración PCI real con `LegacyPciConfig`, decodificación de BARs/MSI-X y
+   ECAM sobre `PhysAddr` a partir de `MCFG`.
+2. Virtio moderno (features de 64 bits, capability-based), virtio-mmio y
+   negociación de features; integración de `LegacyVirtioPci` con
+   `VirtioDevice`.
+3. virtio-net como base de la red del kernel; hoy no existe ni en este crate ni
+   en `kernel`.
+4. Transporte virtio-fs/9p para el camino de filesystem de host de F3.
+5. NVMe real: PRP/SGL, doorbells, admin queue e Identify Namespace.
+6. xHCI real: contextos, slots, endpoints, event ring y puertos.
+7. RSDT/XSDT y un intérprete AML mínimo o extracción a `libs/acpi-aml/`.
+8. DMA coherente/streaming con IOMMU opcional y fuzzing de descriptores/rings.
+
+## Documentos relacionados y mantenimiento
+
+- [`../README.md`](../README.md): resumen, API y comandos.
+- [`tecnica.md`](tecnica.md): índice de los dominios técnicos.
+- [`tecnica/01-modelo-y-pci.md`](tecnica/01-modelo-y-pci.md),
+  [`tecnica/02-virtio.md`](tecnica/02-virtio.md),
+  [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) y
+  [`tecnica/04-errores-tests-estado.md`](tecnica/04-errores-tests-estado.md):
+  contratos, layouts y comportamiento.
+- [`estructura.md`](estructura.md): árbol, módulos y límites.
+- En el workspace, `repos/kernel-tests/qemu/README.md` documenta los smokes y
+  sus requisitos.
+
+Al cambiar este repo:
+
+1. Si añades un módulo, actualiza el mapa de módulos de este índice y el de
+   `estructura.md`.
+2. Si añades tests, actualiza el recuento y la columna de verificación; el
+   número vigente se obtiene de los `#[test]` de `src/`.
+3. Si añades un smoke, enlaza el script y sus variables en la tabla de tests.
+4. Antes de ampliar `acpi.rs`, ejecuta la división pendiente y actualiza
+   `estructura.md` §7.
+5. No dupliques el diseño de `tecnica/`; enlaza el documento y la sección
+   concreta y verifica los enlaces a `../src/`.
+
+Licencia: GPL-3.0-or-later. Copyright (C) 2026 xscriptor.

@@ -15,6 +15,11 @@ kernel-drivers/
 ├── docs/
 │   ├── README.md
 │   ├── tecnica.md
+│   ├── tecnica/
+│   │   ├── 01-modelo-y-pci.md
+│   │   ├── 02-virtio.md
+│   │   ├── 03-nvme-xhci-acpi.md
+│   │   └── 04-errores-tests-estado.md
 │   └── estructura.md
 └── src/
     ├── lib.rs

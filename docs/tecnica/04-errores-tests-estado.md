@@ -55,15 +55,17 @@ se modifica desde esta crate).
 
 Implementado: modelo de dispositivo y `PortIo`, PCI BDF/clases/BARs/contrato
 config, transporte PCI legacy `0xCF8/0xCFC`, virtio split-ring y validación de
-cola, protocolo virtio-blk, transporte virtio PCI legacy sobre `PortIo`, ABI
-NVMe y esqueletos de cola, TRB y cursor de anillo xHCI, RSDP/cabecera ACPI,
-MADT, MCFG y FADT con checksum.
+cola, protocolos virtio-blk y virtio-net (constantes y layouts), transporte
+virtio PCI legacy sobre `PortIo`, ABI NVMe y esqueletos de cola, TRB y cursor
+de anillo xHCI, RSDP/cabecera ACPI, MADT, MCFG y FADT con checksum. El driver
+real de virtio-net y sus tests de layout viven en `kernel`.
 
 Pendiente:
 
 1. Enumeración PCI real, ECAM (`MCFG`) y decodificación de BARs/MSI-X.
 2. Virtio-mmio, negociación de features y notificaciones con colas reales;
-   integración de `LegacyVirtioPci` con `VirtioDevice`.
+   integración de `LegacyVirtioPci` con `VirtioDevice`. El protocolo
+   `virtio::net` ya existe, pero su driver real está en `kernel`.
 3. NVMe: PRP/SGL, doorbells, admin queue, namespaces.
 4. xHCI: contextos, slots, endpoints, event ring y puertos.
 5. ACPI: RSDT/XSDT y ACPICA o intérprete AML mínimo.

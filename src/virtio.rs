@@ -210,6 +210,41 @@ pub mod blk {
     }
 }
 
+/// Protocolo del dispositivo de red virtio (`virtio_net`).
+pub mod net {
+    /// Vendor ID PCI de los dispositivos virtio.
+    pub const PCI_VENDOR_ID: u16 = 0x1af4;
+    /// Device ID PCI legacy de virtio-net (`0x1000 + type - 1`).
+    pub const PCI_DEVICE_ID_LEGACY: u16 = 0x1000;
+    /// Device ID PCI moderno de virtio-net (`0x1040 + type`).
+    pub const PCI_DEVICE_ID_MODERN: u16 = 0x1041;
+    /// Device ID PCI de subsistema para dispositivos de red virtio
+    /// (`device_type::NET`).
+    pub const PCI_SUBSYSTEM_ID: u16 = 1;
+
+    /// Tamaño de `virtio_net_hdr` legacy sin buffers RX fusionables.
+    pub const VIRTIO_NET_HDR_SIZE: usize = 10;
+    /// MTU anunciada por el driver legacy virtio-net.
+    pub const MTU: usize = 1500;
+    /// Tamaño de la cabecera Ethernet II.
+    pub const ETHERNET_HEADER_SIZE: usize = 14;
+    /// Trama L2 máxima aceptada para transmisión: MTU más cabecera Ethernet.
+    pub const MAX_FRAME_SIZE: usize = MTU + ETHERNET_HEADER_SIZE;
+
+    /// Offset de la MAC en la configuración del dispositivo virtio-net.
+    pub const MAC_OFFSET: u16 = 0;
+    /// Longitud de la dirección MAC en bytes.
+    pub const MAC_SIZE: usize = 6;
+
+    /// El dispositivo ofrece una MAC en su configuración (`VIRTIO_NET_F_MAC`).
+    pub const F_MAC: u32 = 1 << 5;
+    /// El dispositivo ofrece el estado de enlace (`VIRTIO_NET_F_STATUS`).
+    pub const F_STATUS: u32 = 1 << 16;
+    /// El dispositivo soporta buffers RX fusionables
+    /// (`VIRTIO_NET_F_MRG_RXBUF`).
+    pub const F_MRG_RXBUF: u32 = 1 << 15;
+}
+
 /// Errors produced by queue geometry validation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VirtioError {

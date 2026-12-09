@@ -59,7 +59,30 @@ y tipos de dispositivo (net, block, console, rng, gpu, input, filesystem).
 - `VirtioBlkReqHeader` es `repr(C)` y mide 16 bytes (`type_:u32`,
   `reserved:u32`, `sector:u64`), fijado por test de layout.
 
-## 3. Transporte virtio PCI legacy (`virtio_pci.rs`)
+## 3. Protocolo virtio-net (`virtio::net`)
+
+Constantes y layouts que usa el driver legacy de `kernel/src/virtio_net.rs`:
+
+- IDs PCI: vendor `0x1AF4`, legacy `0x1000`, moderno `0x1041`, subtipo net
+  `1`.
+- `VIRTIO_NET_HDR_SIZE = 10`: cabecera legacy sin buffers RX fusionables.
+  Campos little-endian: `flags:u8`, `gso_type:u8`, `hdr_len:u16`,
+  `gso_size:u16`, `csum_start:u16`, `csum_offset:u16`.
+- `MTU = 1500`, `ETHERNET_HEADER_SIZE = 14` y
+  `MAX_FRAME_SIZE = 1514`.
+- `MAC_OFFSET = 0` y `MAC_SIZE = 6`: la MAC son los seis primeros bytes del
+  device config; el driver lee dos dwords little-endian y conserva los seis
+  bytes bajos.
+- Features: `F_MAC = 1 << 5`, `F_STATUS = 1 << 16` y
+  `F_MRG_RXBUF = 1 << 15`. El driver de `kernel` solo negocia `F_MAC`; el
+  header asume que no hay buffers fusionables.
+- `PCI_SUBSYSTEM_ID = 1` identifica el tipo de dispositivo de red.
+
+Este módulo no toca hardware: no define colas, DMA ni transporte. Esas piezas
+están en el driver de `kernel` (colas RX/TX, `DmaBuffer` y polling) y en el
+transporte legacy de la sección siguiente.
+
+## 4. Transporte virtio PCI legacy (`virtio_pci.rs`)
 
 `LegacyVirtioPci<P: PortIo>` encapsula un I/O BAR legacy (`io_base`) y un
 backend de puertos. Offsets relativos al BAR:

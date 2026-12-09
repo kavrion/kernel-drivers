@@ -41,7 +41,7 @@ No hay carpeta `tests/`: los tests de host viven dentro de cada módulo.
 | `lib.rs` | 44 | Declara módulos y re-exporta la API pública. No contiene lógica. | Re-exports de `Driver`, `PortIo`, PCI, virtio, NVMe, xHCI y ACPI. |
 | `driver.rs` | 449 | Modelo de bus/dispositivo/driver, identidad, recursos acotados y eje de port I/O. | `Bus`, `Class`, `DeviceId`, `Device`, `DeviceResources`, `MmioRegion`, `IoRegion`, `DmaRegion`, `PortIo`, `X86PortIo`, `Driver`, `MAX_REGIONS`. |
 | `pci.rs` | 503 | Direcciones BDF, clases, BARs, contrato de config space y transporte legacy. | `PciAddress`, `PciClass`, `Bar`, `PciConfig`, `LegacyPciConfig`, constantes `CONFIG_*`. |
-| `virtio.rs` | 526 | Geometría del split-ring, validación de colas, contrato de dispositivo y protocolo virtio-blk. | `VirtqDesc`, `AvailRing`, `UsedRing`, `UsedElem`, `QueueLayout`, `VirtioQueue`, `VirtioError`, `VirtioDevice`, `virtio::blk`, `virtio::status`, `virtio::feature`, `virtio::device_type`. |
+| `virtio.rs` | 561 | Geometría del split-ring, validación de colas, contrato de dispositivo y protocolos virtio-blk/virtio-net. | `VirtqDesc`, `AvailRing`, `UsedRing`, `UsedElem`, `QueueLayout`, `VirtioQueue`, `VirtioError`, `VirtioDevice`, `virtio::blk`, `virtio::net`, `virtio::status`, `virtio::feature`, `virtio::device_type`. |
 | `virtio_pci.rs` | 330 | Transporte virtio PCI legacy sobre un backend `PortIo` mockeable. | `LegacyVirtioPci<P>`, `legacy` con los offsets de registro. |
 | `nvme.rs` | 529 | ABI de comando/completion, esqueletos de colas e Identify Controller. | `NvmeCommand`, `Completion`, `CompletionStatus`, `SubmissionQueue`, `CompletionQueue`, `IdentifyController`, módulos de opcodes/CNS/status. |
 | `xhci.rs` | 320 | TRB de 16 bytes, constantes de tipo/completion y cursor de anillo. | `Trb`, `TrbSlot`, `Ring`, `trb_type`, `completion_code`. |
@@ -84,8 +84,9 @@ solo detalla las dependencias estructurales.
   `LegacyPciConfig`. El acceso a puertos va por `PortIo` o por los wrappers
   seguros de `kernel-core`/`arch`.
 - **Virtio**: añade constantes y structs del dispositivo en un submódulo
-  `virtio::<dispositivo>` (como `virtio::blk`), con `#[repr(C)]` y tests de
-  tamaño/offset. La geometría común se queda en `virtio.rs`.
+  `virtio::<dispositivo>` (como `virtio::blk`/`virtio::net`), con `#[repr(C)]`
+  y tests de tamaño/offset. La geometría común se queda en `virtio.rs`; el
+  driver real y sus colas viven en `kernel`.
 - **NVMe/xHCI**: añade comandos, TRB o estructuras en el módulo existente con
   tests de layout. Si crece, divide por dominio antes de superar 600 líneas.
 - **ACPI**: añade el parser de tabla en `acpi/` cuando se haga la división
@@ -95,7 +96,7 @@ solo detalla las dependencias estructurales.
 ### Nuevos identificadores o constantes
 
 - IDs PCI, features y opcodes van en el módulo del dispositivo
-  (`pci.rs`, `virtio::blk`, `nvme`, `xhci`), no en `lib.rs`.
+  (`pci.rs`, `virtio::blk`, `virtio::net`, `nvme`, `xhci`), no en `lib.rs`.
 - Los identificadores de `DeviceId` se comparan por igualdad exacta; un driver
   con wildcards debe sobrescribir `Driver::matches`.
 - Cualquier estructura que cruce un registro o un descriptor debe ser
@@ -118,7 +119,7 @@ solo detalla las dependencias estructurales.
 |---|---:|---|
 | `driver` | 2 | match de identidad y validación de recursos. |
 | `pci` | 6 | BDF, entradas malformadas, clases, BARs, address legacy y accesos inválidos. |
-| `virtio` | 4 | Layouts, geometría de cola, validación y header de virtio-blk. |
+| `virtio` | 4 | Layouts, geometría de cola, validación, header de virtio-blk y constantes de `virtio::net` (estas se prueban en `kernel`). |
 | `virtio_pci` | 6 | Offsets/IDs legacy, features, capacidad, selección de cola, status/ISR/notify e `io_base`. |
 | `nvme` | 4 | Comando/completion, status, Identify Controller y cursores de cola. |
 | `xhci` | 2 | TRB de 16 bytes y anillo con vuelta de ciclo. |

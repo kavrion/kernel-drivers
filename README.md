@@ -27,8 +27,10 @@ drivers.
 - `virtio`: `VirtqDesc`, `AvailRing<N>`, `UsedRing<N>`, `UsedElem`,
   `QueueLayout`, `VirtioQueue` con validación de tamaño/alineación/overflow/
   solape, `VirtioError`, `VirtioDevice`, constantes de estado, features y
-  tipos de dispositivo, y el protocolo `virtio::blk` (IDs PCI, tipos de
-  request, estados, feature bits y `VirtioBlkReqHeader` de 16 bytes).
+  tipos de dispositivo, el protocolo `virtio::blk` (IDs PCI, tipos de
+  request, estados, feature bits y `VirtioBlkReqHeader` de 16 bytes) y el
+  protocolo `virtio::net` (IDs PCI legacy/moderno, `VIRTIO_NET_HDR_SIZE = 10`,
+  MTU 1500, `MAX_FRAME_SIZE`, MAC en device config y feature `F_MAC`).
 - `virtio_pci`: `LegacyVirtioPci<P: PortIo>` con offsets legacy, features,
   selección de cola, PFN, notify, status/ISR y capacidad en sectores.
 - `nvme`: `NvmeCommand` (64 bytes), `Completion`, `CompletionStatus`,
@@ -53,9 +55,10 @@ Sin crates externos. `no_std` fuera de tests; no se necesita `alloc`.
 - Modelo de dispositivo y recursos acotados: implementado.
 - PCI: direcciones, clases, BARs, contrato de config space y transporte
   legacy `0xCF8/0xCFC`; enumeración real y ECAM pendientes.
-- Virtio: geometría split-ring, validación de colas, protocolo virtio-blk y
-  transporte PCI legacy sobre `PortIo`; virtio-mmio, features modernas y
-  notificaciones con colas reales pendientes.
+- Virtio: geometría split-ring, validación de colas, protocolos virtio-blk y
+  virtio-net (solo constantes/layout) y transporte PCI legacy sobre `PortIo`.
+  El driver real de virtio-net vive en `kernel`; aquí no hay MMIO ni DMA.
+  virtio-mmio, features modernas y notificaciones con colas reales pendientes.
 - NVMe: ABI de comando/completion, esqueleto de colas e Identify Controller;
   transporte, PRP/SGL y MSI-X pendientes.
 - xHCI: TRB, cursores de anillo y constantes; contextos, slots, endpoints y
@@ -79,7 +82,8 @@ cargo clippy -p kernel-drivers --target x86_64-unknown-none --offline -- -D warn
 1. Enumerar el bus PCI con `LegacyPciConfig`, decodificar BARs/MSI-X y añadir
    ECAM (`MCFG`) sobre `PhysAddr`.
 2. Completar virtio-pci: negociación de features, colas reales y virtio-mmio;
-   integrar `LegacyVirtioPci` con `VirtioDevice`.
+   integrar `LegacyVirtioPci` con `VirtioDevice`. El protocolo `virtio::net` ya
+   existe; el transporte moderno y el driver real son de `kernel`.
 3. Completar NVMe: PRP lists, doorbells, admin queue e Identify Namespace.
 4. Completar xHCI: contextos, slots, endpoints, event ring y puertos.
 5. RSDT/XSDT y ACPICA o intérprete AML mínimo.
@@ -94,7 +98,7 @@ cargo clippy -p kernel-drivers --target x86_64-unknown-none --offline -- -D warn
 - [`docs/tecnica/01-modelo-y-pci.md`](docs/tecnica/01-modelo-y-pci.md): modelo
   de dispositivo, recursos y PCI/PCIe.
 - [`docs/tecnica/02-virtio.md`](docs/tecnica/02-virtio.md): split-ring,
-  virtio-blk y transporte PCI legacy.
+  virtio-blk, virtio-net y transporte PCI legacy.
 - [`docs/tecnica/03-nvme-xhci-acpi.md`](docs/tecnica/03-nvme-xhci-acpi.md):
   NVMe, xHCI y ACPI.
 - [`docs/tecnica/04-errores-tests-estado.md`](docs/tecnica/04-errores-tests-estado.md):

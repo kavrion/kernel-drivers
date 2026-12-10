@@ -175,7 +175,7 @@ bash repos/kernel-tests/qemu/matrix-smoke.sh
 | Smoke | Qué valida | Relación con este crate |
 |---|---|---|
 | `virtio-smoke.py` | virtio-blk legacy de lectura y virtio-rng; exige capacidad, self-test del sector 0 y `kernel: virtio-rng ok` | Ejercita `LegacyVirtioPci` y las constantes de `virtio::blk` a través de los drivers de `kernel` |
-| `9p-smoke.py` | virtio-9p legacy y 9P2000.L RO en `/host` | Ejercita `LegacyVirtioPci` y las constantes de `virtio::ninep` a través del driver `kernel/src/virtio_9p.rs` |
+| `9p-smoke.py` | virtio-9p legacy y 9P2000.L RW en `/host` | Ejercita `LegacyVirtioPci` y las constantes de `virtio::ninep` a través del driver `kernel/src/virtio_9p.rs` |
 | `boot-smoke.sh` | Arranque UEFI, ACPI/APIC, timer y consola | Ejercita los parsers ACPI y la inicialización temprana |
 | `matrix-smoke.sh` | Matriz completa; `VIRTIO=1` y `NINEP=1` por defecto | Orquesta virtio, 9p y el resto de smokes |
 

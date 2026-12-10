@@ -80,9 +80,29 @@ Constantes y layouts que usa el driver legacy de `kernel/src/virtio_net.rs`:
 
 Este módulo no toca hardware: no define colas, DMA ni transporte. Esas piezas
 están en el driver de `kernel` (colas RX/TX, `DmaBuffer` y polling) y en el
-transporte legacy de la sección siguiente.
+transporte legacy de la sección 5.
 
-## 4. Transporte virtio PCI legacy (`virtio_pci.rs`)
+## 4. Protocolo virtio-9p (`virtio::ninep`)
+
+Constantes que usa el driver legacy de `kernel/src/virtio_9p.rs`; el protocolo
+9P2000.L y el cliente viven en `kernel-fs/src/ninep.rs`:
+
+- IDs PCI: vendor `0x1AF4`, legacy `0x1009`, moderno `0x1049`, subtipo 9
+  (`device_type::NINEP = 9`).
+- `F_MOUNT_TAG = 1 << 0`: feature que debe ofrecer el dispositivo para exponer
+  el mount tag.
+- `CONFIG_TAG_LEN = 0`: offset del `u16` little-endian con la longitud del tag
+  en la configuración del dispositivo.
+- `CONFIG_TAG = 2`: offset del primer byte del tag.
+- `MAX_TAG_BYTES = 256`: longitud máxima aceptada; el driver exige tag no
+  vacío, UTF-8 y dentro del límite.
+
+Este módulo no define colas, DMA ni transporte. El driver de `kernel` negocia
+`F_MOUNT_TAG`, lee el tag y publica una cola split con dos descriptores
+(request/response); el cliente 9P monta el share en `/host` en modo lectura.
+No hay constantes ni soporte de virtio-fs.
+
+## 5. Transporte virtio PCI legacy (`virtio_pci.rs`)
 
 `LegacyVirtioPci<P: PortIo>` encapsula un I/O BAR legacy (`io_base`) y un
 backend de puertos. Offsets relativos al BAR:

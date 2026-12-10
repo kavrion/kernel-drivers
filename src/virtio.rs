@@ -139,6 +139,8 @@ pub mod device_type {
     pub const BLOCK: u32 = 2;
     pub const CONSOLE: u32 = 3;
     pub const RNG: u32 = 4;
+    /// Virtio-9p (`VIRTIO_ID_9P`).
+    pub const NINEP: u32 = 9;
     pub const GPU: u32 = 16;
     pub const INPUT: u32 = 18;
     pub const FILESYSTEM: u32 = 26;
@@ -208,6 +210,28 @@ pub mod blk {
         /// First 512-byte sector for read and write requests.
         pub sector: u64,
     }
+}
+
+/// Protocolo del dispositivo virtio-9p (`virtio_9p`).
+pub mod ninep {
+    /// Vendor ID PCI de los dispositivos virtio.
+    pub const PCI_VENDOR_ID: u16 = 0x1af4;
+    /// Device ID PCI legacy de virtio-9p.
+    pub const PCI_DEVICE_ID_LEGACY: u16 = 0x1009;
+    /// Device ID PCI moderno de virtio-9p (`0x1040 + type`).
+    pub const PCI_DEVICE_ID_MODERN: u16 = 0x1049;
+    /// Device ID PCI de subsistema para virtio-9p (`device_type::NINEP`).
+    pub const PCI_SUBSYSTEM_ID: u16 = 9;
+
+    /// Offset del campo `tag_len` en la configuración del dispositivo.
+    pub const CONFIG_TAG_LEN: u16 = 0;
+    /// Offset del primer byte del mount tag en la configuración.
+    pub const CONFIG_TAG: u16 = 2;
+    /// Longitud máxima del mount tag aceptada por el driver.
+    pub const MAX_TAG_BYTES: usize = 256;
+
+    /// El dispositivo expone un mount tag (`VIRTIO_9P_MOUNT_TAG`).
+    pub const F_MOUNT_TAG: u32 = 1 << 0;
 }
 
 /// Protocolo del dispositivo de red virtio (`virtio_net`).
@@ -539,6 +563,19 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn ninep_ids_match_the_legacy_contract() {
+        assert_eq!(device_type::NINEP, 9);
+        assert_eq!(ninep::PCI_VENDOR_ID, 0x1af4);
+        assert_eq!(ninep::PCI_DEVICE_ID_LEGACY, 0x1009);
+        assert_eq!(ninep::PCI_DEVICE_ID_MODERN, 0x1049);
+        assert_eq!(ninep::PCI_SUBSYSTEM_ID, device_type::NINEP as u16);
+        assert_eq!(ninep::CONFIG_TAG_LEN, 0);
+        assert_eq!(ninep::CONFIG_TAG, 2);
+        assert_eq!(ninep::MAX_TAG_BYTES, 256);
+        assert_eq!(ninep::F_MOUNT_TAG, 1);
     }
 
     #[test]

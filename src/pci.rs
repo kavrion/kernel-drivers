@@ -13,6 +13,18 @@ use kernel_core::{KernelError, KernelResult};
 
 use crate::driver::Class;
 
+pub mod bar;
+pub mod capability;
+
+#[cfg(test)]
+pub(crate) mod test_support;
+
+pub use bar::{BAR_COUNT, read_bar, read_bars};
+pub use capability::{
+    CAP_ID_MSIX, CAP_ID_VENDOR_SPECIFIC, CAPABILITY_POINTER, CapabilityWalker, FIRST_CAPABILITY,
+    MAX_CAPABILITIES, PciCapability, STATUS_CAPABILITY_LIST, STATUS_REGISTER, find_capability,
+};
+
 /// Size of the PCI configuration space per function.
 pub const CONFIG_SPACE_SIZE: u16 = 4096;
 
@@ -278,6 +290,16 @@ pub trait PciConfig {
 
     fn header_type(&self, address: PciAddress) -> KernelResult<u8> {
         self.read8(address, 0x0e)
+    }
+
+    /// Status register (`0x06`), including the capability-list bit.
+    fn status(&self, address: PciAddress) -> KernelResult<u16> {
+        self.read16(address, STATUS_REGISTER)
+    }
+
+    /// Whether the status register advertises a capability list.
+    fn has_capability_list(&self, address: PciAddress) -> KernelResult<bool> {
+        Ok(self.status(address)? & STATUS_CAPABILITY_LIST != 0)
     }
 }
 

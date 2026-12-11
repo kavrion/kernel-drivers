@@ -15,11 +15,12 @@ Volver al [índice](../tecnica.md).
 
 ## 2. Tests de host
 
-La suite cubre 39 tests:
+La suite cubre 133 tests:
 
 - PCI: parseo/formato BDF, entradas malformadas, clases, BARs, codificación
-  del address legacy con bit de enable/truncación y rechazo de offsets o
-  alineaciones inválidas.
+  del address legacy con bit de enable/truncación, rechazo de offsets o
+  alineaciones inválidas, walker de capabilities (ciclos, límites, ids) y
+  sondeo/decodificación de BARs de 32/64 bits e I/O.
 - ACPI: RSDP v1/v2, firma/checksums/longitudes corruptas, cabecera de tabla,
   MADT con entradas locales/IOAPIC/override/NMI/x2APIC y entradas
   malformadas, MCFG con dos asignaciones y longitud/alineación inválidas,
@@ -31,6 +32,20 @@ La suite cubre 39 tests:
 - Virtio PCI: offsets/IDs legacy, features, capacidad low/high, selección de
   cola antes de size/PFN, status/ISR/notify y ventana desplazada por
   `io_base`, todo con `MockPortIo`.
+- Virtio PCI moderno: decodificación de capabilities, BARs de 64 bits,
+  secuencia de negociación de features, programación de cola/notify, ISR,
+  reset y device config de 64 bits con dos accesos de 32 bits.
+- Virtio-gpu 2D: tamaños/offsets de la cabecera y de cada comando/respuesta,
+  encoder little-endian, validación de `used_len`/tipo/error/fence/payload,
+  pitch 32bpp, IDs y scanouts, backing partido, ciclo create/attach/flush/
+  set_scanout/destroy, rollback por error, timeout/busy y mock con fallos
+  (`ResponseType`, `UsedLenDelta`, `WrongFence`, `NoCompletion`).
+- Virtio-input: layout LE de 8 B y valor negativo, buffers truncados/malformados,
+  `decode_events` sin entrega parcial, config `ID_NAME`/`EV_BITS`/`ID_DEVIDS`/
+  `ABS_INFO` con límites, secuencia `ACK`→`FEATURES_OK`→`DRIVER_OK`, rechazo de
+  features, lotes `SYN_REPORT`, `SYN_DROPPED`, `pending_batch`, filtrado de
+  `REPEAT` sin `F_REPEAT`, drops del sink y IDs PCI/`DEVICE_ID` observados en
+  QEMU.
 - NVMe: tamaño 64 de comando y offsets, completion de 16 bytes y decodificación
   de estado, Identify Controller de 4096 bytes, cursores de cola.
 - xHCI: TRB de 16 bytes, offsets, tipo/ciclo, anillo con vuelta de ciclo.
@@ -44,7 +59,7 @@ cargo check -p kernel-drivers --target x86_64-unknown-none --offline
 cargo clippy -p kernel-drivers --target x86_64-unknown-none --offline -- -D warnings
 ```
 
-Resultado esperado: 39 tests OK, `check` y `clippy` limpios (los avisos de
+Resultado esperado: 133 tests OK, `check` y `clippy` limpios (los avisos de
 workspace sobre dependencias no usadas provienen del `Cargo.toml` raíz, que no
 se modifica desde esta crate).
 
@@ -56,22 +71,32 @@ se modifica desde esta crate).
 ## 3. Estado y próximos pasos
 
 Implementado: modelo de dispositivo y `PortIo`, PCI BDF/clases/BARs/contrato
-config, transporte PCI legacy `0xCF8/0xCFC`, virtio split-ring y validación de
-cola, protocolos virtio-blk, virtio-net y virtio-9p (constantes y layouts),
-transporte virtio PCI legacy sobre `PortIo`, ABI NVMe y esqueletos de cola, TRB
-y cursor de anillo xHCI, RSDP/cabecera ACPI, MADT, MCFG y FADT con checksum. Los
-drivers reales de virtio-net y virtio-9p y sus tests de layout viven en
-`kernel`.
+config, walker de capabilities, BARs de 64 bits, transporte PCI legacy
+`0xCF8/0xCFC`, virtio split-ring y validación de cola, protocolos virtio-blk,
+virtio-net y virtio-9p (constantes y layouts), transporte virtio PCI legacy
+sobre `PortIo`, transporte virtio PCI moderno (features de 64 bits, una cola
+split, notify/ISR/device config), ABI NVMe y esqueletos de cola, TRB y cursor
+de anillo xHCI, RSDP/cabecera ACPI, MADT, MCFG y FADT con checksum, el bloque
+virtio-gpu (protocolo, codec, bookkeeping y driver de polling) y el bloque
+virtio-input (codec LE, config, features, polling, sink y mock). Los drivers
+reales de virtio-net y virtio-9p y sus tests de layout viven en `kernel`; la
+integración de `VirtioGpu2D` con el transporte moderno, el backing DMA y
+`/dev/dri`, y el glue de virtio-input (split-ring, DMA, `/dev/input/event0`,
+`read`/`poll`/`EVIOCGNAME`/`EVIOCGBIT`) quedan para `kernel`/`kernel-gfx`.
 
 Pendiente:
 
-1. Enumeración PCI real, ECAM (`MCFG`) y decodificación de BARs/MSI-X.
-2. Virtio-mmio, negociación de features y notificaciones con colas reales;
-   integración de `LegacyVirtioPci` con `VirtioDevice`. Los protocolos
+1. Enumeración PCI real, ECAM (`MCFG`) y MSI-X; los BARs y las capabilities ya
+   están cubiertos.
+2. Virtio-mmio, MSI-X/IOMMU y notificaciones con colas reales; integrar
+   `LegacyVirtioPci` y `ModernVirtioPci` con `VirtioDevice`. Los protocolos
    `virtio::net` y `virtio::ninep` ya existen, pero sus drivers reales están en
    `kernel`; virtio-fs sigue pendiente.
-3. NVMe: PRP/SGL, doorbells, admin queue, namespaces.
-4. xHCI: contextos, slots, endpoints, event ring y puertos.
-5. ACPI: RSDT/XSDT y ACPICA o intérprete AML mínimo.
-6. DMA/IOMMU y validación de descriptores.
-7. Fuzzing de descriptores/rings y pruebas en QEMU (virtio, NVMe, xHCI).
+3. Virtio-input: cola 0 real, rellenado/reciclado DMA, `EventSink` sobre
+   `kernel-gfx`, registro de `/dev/input/event0` y ioctls `EVIOCGNAME`/
+   `EVIOCGBIT`; opcionalmente cola 1/LEDs y timer de repeat.
+4. NVMe: PRP/SGL, doorbells, admin queue, namespaces.
+5. xHCI: contextos, slots, endpoints, event ring y puertos.
+6. ACPI: RSDT/XSDT y ACPICA o intérprete AML mínimo.
+7. DMA/IOMMU y validación de descriptores.
+8. Fuzzing de descriptores/rings y pruebas en QEMU (virtio, NVMe, xHCI).

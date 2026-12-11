@@ -19,14 +19,39 @@ kernel-drivers/
 │   │   ├── 01-modelo-y-pci.md
 │   │   ├── 02-virtio.md
 │   │   ├── 03-nvme-xhci-acpi.md
-│   │   └── 04-errores-tests-estado.md
+│   │   ├── 04-errores-tests-estado.md
+│   │   └── 05-virtio-gpu.md
 │   └── estructura.md
 └── src/
     ├── lib.rs
     ├── driver.rs
     ├── pci.rs
+    ├── pci/
+    │   ├── bar.rs
+    │   ├── capability.rs
+    │   └── test_support.rs
     ├── virtio.rs
     ├── virtio_pci.rs
+    ├── virtio_pci_modern.rs
+    ├── virtio_pci_modern/
+    │   ├── caps.rs
+    │   └── caps_tests.rs
+    ├── virtio_pci_modern_tests.rs
+    ├── virtio_gpu/
+    │   ├── mod.rs
+    │   ├── protocol/
+    │   ├── codec/
+    │   ├── resource.rs
+    │   ├── device/
+    │   ├── mock/
+    │   └── error.rs
+    ├── virtio_input.rs
+    ├── virtio_input/
+    │   ├── wire.rs
+    │   ├── reader.rs
+    │   ├── device.rs
+    │   └── mock.rs
+    ├── virtio_input_tests.rs
     ├── nvme.rs
     ├── xhci.rs
     └── acpi.rs
@@ -40,9 +65,26 @@ No hay carpeta `tests/`: los tests de host viven dentro de cada módulo.
 |---|---:|---|---|
 | `lib.rs` | 44 | Declara módulos y re-exporta la API pública. No contiene lógica. | Re-exports de `Driver`, `PortIo`, PCI, virtio, NVMe, xHCI y ACPI. |
 | `driver.rs` | 449 | Modelo de bus/dispositivo/driver, identidad, recursos acotados y eje de port I/O. | `Bus`, `Class`, `DeviceId`, `Device`, `DeviceResources`, `MmioRegion`, `IoRegion`, `DmaRegion`, `PortIo`, `X86PortIo`, `Driver`, `MAX_REGIONS`. |
-| `pci.rs` | 503 | Direcciones BDF, clases, BARs, contrato de config space y transporte legacy. | `PciAddress`, `PciClass`, `Bar`, `PciConfig`, `LegacyPciConfig`, constantes `CONFIG_*`. |
+| `pci.rs` | 525 | Direcciones BDF, clases, BARs, contrato de config space y transporte legacy; re-exporta los helpers de `pci/`. | `PciAddress`, `PciClass`, `Bar`, `PciConfig`, `LegacyPciConfig`, `read_bar`/`read_bars`, `CapabilityWalker`, `find_capability`, `PciCapability`. |
+| `pci/capability.rs` | 403 | Walker acotado de la lista de capabilities PCI, detección de ciclos y offsets malformados. | `CapabilityWalker`, `PciCapability`, `find_capability`, `MAX_CAPABILITIES`, constantes `STATUS_*`/`CAP_*`. |
+| `pci/bar.rs` | 300 | Decodificación y sondeo de BARs, incluidos los de 64 bits. | `read_bar`, `read_bars`, `BAR_COUNT`, constantes `BAR_*`. |
 | `virtio.rs` | 598 | Geometría del split-ring, validación de colas, contrato de dispositivo y protocolos virtio-blk/virtio-net/virtio-9p. | `VirtqDesc`, `AvailRing`, `UsedRing`, `UsedElem`, `QueueLayout`, `VirtioQueue`, `VirtioError`, `VirtioDevice`, `virtio::blk`, `virtio::net`, `virtio::ninep`, `virtio::status`, `virtio::feature`, `virtio::device_type`. |
 | `virtio_pci.rs` | 330 | Transporte virtio PCI legacy sobre un backend `PortIo` mockeable. | `LegacyVirtioPci<P>`, `legacy` con los offsets de registro. |
+| `virtio_pci_modern.rs` | 527 | Transporte virtio PCI moderno: features de 64 bits, colas split, notify/ISR y device config. | `ModernVirtioPci<M = MmioRegion>`, `SplitQueue`, `common`, `cap_type`. |
+| `virtio_pci_modern/caps.rs` | 246 | Decodificación de capabilities vendor-specific de virtio y validación contra BARs. | `VirtioPciCapability`, `VirtioPciCaps`, `cap_type`. |
+| `virtio_gpu/mod.rs` | 39 | Re-exports del protocolo, codec, recursos, driver y mock. | `GpuError`, `GpuQueue`, `VirtioGpu2D`, `ResourceTable`, `MockGpu`. |
+| `virtio_gpu/protocol/` | 457 + 170 | Constantes y layouts ABI little-endian del control queue 2D; tests de tamaño/offset. | `CtrlHeader`, `Rect`, `DisplayOne`, `MemEntry`, `GpuConfig`, `GpuFormat`, `cmd`, `resp`. |
+| `virtio_gpu/codec/` | 517 + 508 | Encoder sin alloc, decoder validado y buffer LE compartido; tests de buffers/errores. | `GpuCommand`, `Response`, `DisplayInfo`, `CapsetInfo`. |
+| `virtio_gpu/resource.rs` | 558 | IDs, geometría 32bpp, backing DMA, límites y scanouts fijos. | `ResourceSpec`, `Resource`, `Backing`, `ResourceTable`, `MAX_RESOURCES`. |
+| `virtio_gpu/device/` | 309 + 291 | Trait de cola y máquina de estados de polling con fence y timeout. | `GpuQueue`, `VirtioGpu2D`, `MAX_COMMAND_BYTES`, `DEFAULT_POLL_LIMIT`. |
+| `virtio_gpu/mock/` | 454 + 221 | Dispositivo simulado determinista y fallos inyectables. | `MockGpu`, `MockFault`. |
+| `virtio_gpu/error.rs` | 286 | Errores de protocolo, dispositivo y bookkeeping. | `GpuError`, `ResponseError`, `From<GpuError> for KernelError`. |
+| `virtio_input.rs` | 222 | Fachada del protocolo virtio-input, reexports y errores tipados. | `VirtioInputError`, `VirtioInputEvent`, `VirtioInput`, `ConfigReader`, `EventQueue`, `EventSink`, `MockInput`. |
+| `virtio_input/wire.rs` | 171 | Codec LE de eventos, devids y absinfo. | `VirtioInputEvent`, `decode_events`, `VirtioInputDevIds`, `VirtioInputAbsInfo`. |
+| `virtio_input/reader.rs` | 112 | Selectores config/subsel y bitmaps. | `ConfigReader`, `read_id_name`, `read_ev_bits`, `read_devids`, `bitmap_supports`, `trim_name`. |
+| `virtio_input/device.rs` | 221 | Features, estado y polling de buffers completados. | `VirtioInput`, `EventQueue`, `EventSink`, `PollReport`. |
+| `virtio_input/mock.rs` | 200 | Backend determinista de host. | `MockInput`, `MockSink`. |
+| `virtio_input_tests.rs` | 356 | Tests del codec, config, features, lotes y drops. | 13 tests. |
 | `nvme.rs` | 529 | ABI de comando/completion, esqueletos de colas e Identify Controller. | `NvmeCommand`, `Completion`, `CompletionStatus`, `SubmissionQueue`, `CompletionQueue`, `IdentifyController`, módulos de opcodes/CNS/status. |
 | `xhci.rs` | 320 | TRB de 16 bytes, constantes de tipo/completion y cursor de anillo. | `Trb`, `TrbSlot`, `Ring`, `trb_type`, `completion_code`. |
 | `acpi.rs` | 1184 | Descubrimiento ACPI y tablas estáticas de F0.1. | `Rsdp`, `TableHeader`, `Madt`/`MadtEntry`, `Mcfg`/`McfgEntry`, `Fadt`, `GenericAddress`, helpers de checksum/firma. |
@@ -53,8 +95,13 @@ No hay carpeta `tests/`: los tests de host viven dentro de cada módulo.
 lib
 ├── driver ─────> kernel-core (mem, irq) y arch::x86_64::port
 ├── pci ────────> driver::Class, kernel-core::arch::x86_64::port
+├── pci::bar ───> kernel-core::mem (PhysAddr)
+├── pci::capability ─> kernel-core (errores)
 ├── virtio ─────> kernel-core::mem (PhysAddr)
 ├── virtio_pci ─> driver::PortIo, virtio::blk
+├── virtio_pci_modern ─> kernel-core::mmio, pci, virtio
+├── virtio_gpu ─> kernel-core::mem (PhysAddr)
+├── virtio_input ─> kernel-core (errores); virtio::status/device_type
 ├── nvme ───────> kernel-core::mem (PhysAddr, PAGE_SIZE)
 ├── xhci ───────> kernel-core::mem (PhysAddr)
 └── acpi ───────> kernel-core::mem (PhysAddr)
@@ -83,12 +130,15 @@ solo detalla las dependencias estructurales.
 - **PCI**: implementa `PciConfig` en un módulo nuevo o amplía
   `LegacyPciConfig`. El acceso a puertos va por `PortIo` o por los wrappers
   seguros de `kernel-core`/`arch`.
+- **Capabilities/BARs**: la lógica nueva de config space va en `pci/` y se
+  re-exporta desde `pci.rs`; no añadas otro walker ni otro sondeo de BAR.
 - **Virtio**: añade constantes y structs del dispositivo en un submódulo
   `virtio::<dispositivo>` (como `virtio::blk`/`virtio::net`/`virtio::ninep`),
   con `#[repr(C)]` y tests de tamaño/offset. La geometría común se queda en
   `virtio.rs`; el driver real y sus colas viven en `kernel`. Para 9p, el
   protocolo 9P2000.L y el cliente están en `kernel-fs/src/ninep.rs`; aquí solo
-  van los IDs, features y offsets del device config.
+  van los IDs, features y offsets del device config. virtio-input tiene módulo
+  propio `virtio_input/` porque incluye codec, config, estado y mock.
 - **NVMe/xHCI**: añade comandos, TRB o estructuras en el módulo existente con
   tests de layout. Si crece, divide por dominio antes de superar 600 líneas.
 - **ACPI**: añade el parser de tabla en `acpi/` cuando se haga la división
@@ -107,7 +157,9 @@ solo detalla las dependencias estructurales.
 ### Nuevos tests
 
 - Unitarios: `#[cfg(test)] mod tests` al final del archivo afectado, con
-  `use super::*;`.
+  `use super::*;`. Si el módulo crece, usa un `#[path = "<modulo>_tests.rs"]`
+  como `virtio_pci_modern_tests.rs` o `virtio_input_tests.rs` para no superar
+  el límite de líneas.
 - Transportes: usa el patrón `MockPortIo` de `virtio_pci.rs` (mapa de puertos y
   registro de operaciones); no ejecutes `in`/`out` reales en host.
 - ACPI: construye imágenes sintéticas con checksum válido y casos corruptos,
@@ -120,13 +172,17 @@ solo detalla las dependencias estructurales.
 | Módulo | Tests | Cubre |
 |---|---:|---|
 | `driver` | 2 | match de identidad y validación de recursos. |
-| `pci` | 6 | BDF, entradas malformadas, clases, BARs, address legacy y accesos inválidos. |
+| `pci` | 19 | BDF, entradas malformadas, clases, BARs, address legacy, capabilities (7) y BARs 64 bits/sondeo (6). |
 | `virtio` | 5 | Layouts, geometría de cola, validación, header de virtio-blk y constantes de `virtio::net`/`virtio::ninep` (estas se prueban en `kernel`). |
 | `virtio_pci` | 6 | Offsets/IDs legacy, features, capacidad, selección de cola, status/ISR/notify e `io_base`. |
+| `virtio_pci_modern` | 14 | Capabilities (3), features/sequencing, colas, notify, ISR, reset y device config (11). |
+| `virtio_gpu` | 46 | Layouts, encoder/decoder, errores, pitch/backing/IDs, ciclo del driver, timeout/busy, fences y mock. |
+| `virtio_input` | 13 | Evento LE/truncado, config ID/EV_BITS/devids/absinfo, features/estado, lotes SYN, repeat, drops del sink e IDs QEMU. |
 | `nvme` | 4 | Comando/completion, status, Identify Controller y cursores de cola. |
 | `xhci` | 2 | TRB de 16 bytes y anillo con vuelta de ciclo. |
 | `acpi` | 14 | RSDP v1/v2, cabeceras, MADT, MCFG, FADT y helpers de firma. |
-| **Total** | **39** | |
+| `rtc` | 8 | CMOS, BCD/binario, 12/24 h, siglo, fechas Unix y update-in-progress acotado. |
+| **Total** | **133** | Verificado con `cargo test -p kernel-drivers --offline`. |
 
 Comandos:
 

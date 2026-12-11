@@ -134,3 +134,38 @@ transporte correcto para el espacio extendido.
 directamente las primitivas de `kernel_core::arch::x86_64::port` porque sus
 puertos son fijos. Los tests de host solo ejercitan offsets y alineaciones
 inválidas, de modo que nunca ejecutan `in`/`out` reales.
+
+### Capacidades PCI (`pci/capability.rs`)
+
+`PciConfig` expone además `status()` (offset `0x06`) y
+`has_capability_list()` (bit 4). `CapabilityWalker::new` exige ese bit y un
+puntero de cabeza no nulo, alineado a 4 y dentro de `0x40..0x100`.
+`next_capability` recorre la lista con:
+
+- validación de cada `next` (alineación, rango y header de dos bytes);
+- detección de ciclos con una tabla fija de offsets visitados;
+- tope duro `MAX_CAPABILITIES = 48`;
+- rechazo de `id = 0xff` y de cualquier lectura fuera del espacio estándar;
+- fin de la lista con `next = 0`.
+
+`PciCapability` expone `id`, `offset`, `next` y lecturas relativas 8/16/32 bits
+con comprobación de límites. `find_capability` devuelve la primera coincidencia.
+Un dispositivo sin bit 4 devuelve `NotSupported`; un puntero malformado, un
+ciclo o un offset fuera de rango devuelven `Corrupted`.
+
+### BARs y BAR de 64 bits (`pci/bar.rs`)
+
+`read_bar` decodifica un BAR y `read_bars` los seis. Para memoria:
+
+- tipo `0x0` es 32 bits y ocupa un slot;
+- tipo `0x4` es 64 bits, lee el dword alto del slot siguiente y consume dos;
+- tipo `0x2`/`0x6` se rechazan como `Corrupted`;
+- los BAR de I/O usan la máscara de 4 bytes y se limitan al espacio de puertos
+  de 16 bits.
+
+El tamaño se obtiene con el sondeo estándar de escribir `0xFFFF_FFFF` y leer la
+máscara; el valor original de todos los registros se restaura siempre, incluso
+si la lectura falla. Se rechazan tamaños no potencia de dos, menores que 16
+bytes (memoria) o 4 (I/O), base desalineada y el desbordamiento de un BAR de
+64 bits en el último slot. El slot alto de un BAR de 64 bits se representa como
+`Bar::None` en el array de `read_bars`.

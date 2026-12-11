@@ -286,4 +286,4 @@ Al cambiar este repo:
 5. No dupliques el diseño de `tecnica/`; enlaza el documento y la sección
    concreta y verifica los enlaces a `../src/`.
 
-Licencia: GPL-3.0-or-later. Copyright (C) 2026 xscriptor.
+Licencia: doble GPL-3.0-or-later o comercial Kavrion - X - Xscriptor. Copyright (C) 2026 Kavrion - X - Xscriptor.

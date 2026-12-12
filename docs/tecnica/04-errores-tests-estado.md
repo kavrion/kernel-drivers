@@ -15,7 +15,7 @@ Volver al [índice](../tecnica.md).
 
 ## 2. Tests de host
 
-La suite cubre 133 tests:
+La suite cubre 143 tests:
 
 - PCI: parseo/formato BDF, entradas malformadas, clases, BARs, codificación
   del address legacy con bit de enable/truncación, rechazo de offsets o
@@ -32,6 +32,8 @@ La suite cubre 133 tests:
 - Virtio PCI: offsets/IDs legacy, features, capacidad low/high, selección de
   cola antes de size/PFN, status/ISR/notify y ventana desplazada por
   `io_base`, todo con `MockPortIo`.
+- NVMe: layout de comando/completion, codificación LE, PRP1/PRP2/PRP list,
+  comandos READ/WRITE/FLUSH, doorbells, phase bit, timeout y mapeo de errores.
 - Virtio PCI moderno: decodificación de capabilities, BARs de 64 bits,
   secuencia de negociación de features, programación de cola/notify, ISR,
   reset y device config de 64 bits con dos accesos de 32 bits.
@@ -59,7 +61,7 @@ cargo check -p kernel-drivers --target x86_64-unknown-none --offline
 cargo clippy -p kernel-drivers --target x86_64-unknown-none --offline -- -D warnings
 ```
 
-Resultado esperado: 133 tests OK, `check` y `clippy` limpios (los avisos de
+Resultado esperado: 143 tests OK, `check` y `clippy` limpios (los avisos de
 workspace sobre dependencias no usadas provienen del `Cargo.toml` raíz, que no
 se modifica desde esta crate).
 

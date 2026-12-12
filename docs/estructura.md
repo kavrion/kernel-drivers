@@ -53,6 +53,9 @@ kernel-drivers/
     │   └── mock.rs
     ├── virtio_input_tests.rs
     ├── nvme.rs
+    ├── nvme/
+    │   ├── controller.rs
+    │   └── controller/tests.rs
     ├── xhci.rs
     └── acpi.rs
 ```
@@ -85,7 +88,9 @@ No hay carpeta `tests/`: los tests de host viven dentro de cada módulo.
 | `virtio_input/device.rs` | 221 | Features, estado y polling de buffers completados. | `VirtioInput`, `EventQueue`, `EventSink`, `PollReport`. |
 | `virtio_input/mock.rs` | 200 | Backend determinista de host. | `MockInput`, `MockSink`. |
 | `virtio_input_tests.rs` | 356 | Tests del codec, config, features, lotes y drops. | 13 tests. |
-| `nvme.rs` | 529 | ABI de comando/completion, esqueletos de colas e Identify Controller. | `NvmeCommand`, `Completion`, `CompletionStatus`, `SubmissionQueue`, `CompletionQueue`, `IdentifyController`, módulos de opcodes/CNS/status. |
+| `nvme.rs` | 539 | ABI de comando/completion, esqueletos de colas, Identify Controller y fachada del controlador. | `NvmeCommand`, `Completion`, `CompletionStatus`, `SubmissionQueue`, `CompletionQueue`, `IdentifyController`, módulos de opcodes/CNS/status, re-exports del controlador. |
+| `nvme/controller.rs` | 772 | Controlador NVMe por polling: reset, admin/I/O queues, Identify, PRP, read/write/flush y errores tipados. | `NvmeController`, `NvmeDma`, `NvmeInfo`, `NvmeError`, `MAX_IO_BYTES`, `DATA_PAGES`, `encode_command`, `decode_completion`. |
+| `nvme/controller/tests.rs` | 318 | Tests de host del controlador con MMIO y DMA simulados. | Codificación, PRP, comandos, doorbells, timeouts y mapeo de errores. |
 | `xhci.rs` | 320 | TRB de 16 bytes, constantes de tipo/completion y cursor de anillo. | `Trb`, `TrbSlot`, `Ring`, `trb_type`, `completion_code`. |
 | `acpi.rs` | 1184 | Descubrimiento ACPI y tablas estáticas de F0.1. | `Rsdp`, `TableHeader`, `Madt`/`MadtEntry`, `Mcfg`/`McfgEntry`, `Fadt`, `GenericAddress`, helpers de checksum/firma. |
 
@@ -103,6 +108,7 @@ lib
 ├── virtio_gpu ─> kernel-core::mem (PhysAddr)
 ├── virtio_input ─> kernel-core (errores); virtio::status/device_type
 ├── nvme ───────> kernel-core::mem (PhysAddr, PAGE_SIZE)
+├── nvme::controller ─> kernel-core::mmio (MmioAccess), kernel-core::dma (DmaBuffer), nvme (ABI)
 ├── xhci ───────> kernel-core::mem (PhysAddr)
 └── acpi ───────> kernel-core::mem (PhysAddr)
 ```

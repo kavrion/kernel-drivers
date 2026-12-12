@@ -3,7 +3,7 @@
 **Versión:** 0.7 · **Fecha:** 2026-12-11 · **Estado:** esqueletos y
 contratos verificados; PCI con capabilities y BARs de 64 bits, virtio-pci
 legacy y moderno (features de 64 bits, una cola split), protocolos
-virtio-blk/virtio-net/virtio-9p, virtio-gpu y virtio-input; 133 tests de host.
+virtio-blk/virtio-net/virtio-9p, virtio-gpu y virtio-input; 143 tests de host.
 
 El detalle está dividido por dominio. Este archivo solo indexa; no repite
 layouts ni firmas.

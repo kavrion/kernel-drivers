@@ -2,7 +2,9 @@
 
 Volver al [índice](../tecnica.md).
 
-## 1. NVMe (`nvme.rs`)
+## 1. NVMe (`nvme.rs` y `nvme/controller.rs`)
+
+### ABI de comandos y colas
 
 `NvmeCommand` replica `struct nvme_command` con `repr(C)`:
 
@@ -19,33 +21,71 @@ Volver al [índice](../tecnica.md).
 | 32 | `prp2` |
 | 40..=60 | `cdw10`..`cdw15` |
 
-El tamaño total es 64 bytes y está fijado por test. `NvmeCommand::new` crea un
-comando vacío y `identify_controller` codifica `CNS=01h`.
+El tamaño total es 64 bytes y está fijado por test. `encode_command` produce la
+entrada little-endian de 64 bytes y `decode_completion`/`encode_completion`
+hacen lo mismo con la completion de 16 bytes; `CompletionStatus` separa el bit
+de fase (`bit 0`) del código de estado (`bits 15:1`).
 
-`Completion` replica `struct nvme_completion` (16 bytes). `CompletionStatus`
-separa el bit de fase (`bit 0`) del código de estado (`bits 15:1`) y expone
-`phase`, `code`, `is_success` e `is_error`. Los códigos genéricos viven en
-`status_code`.
+`SubmissionQueue` y `CompletionQueue` son esqueletos acotados con cursores
+`head`/`tail`, contador `pending` y fase de completion. El controlador los usa
+para contabilizar reservas/consumos; el dispositivo actualiza la fase real.
 
-### Colas
+### Controlador (`NvmeController<A: MmioAccess, D: NvmeDma>`)
 
-`SubmissionQueue` y `CompletionQueue` son esqueletos acotados:
+`NvmeController::start(regs, admin, io, data)` ejecuta, sin `unsafe` y sin
+crates externos:
 
-- profundidad `2..=65536`;
-- base física no nula y alineada a página (`PAGE_SIZE`);
-- rango `base + depth * entry_size` sin overflow;
-- cursores `head`/`tail` con vuelta a cero al alcanzar la profundidad;
-- contador `pending` para `is_empty`/`is_full`;
-- `reserve`/`complete` en submission y `push`/`pop` en completion;
-- `CompletionQueue` mantiene el bit de fase esperado y lo invierte al envolver
-  el índice de consumo.
+1. valida las tres regiones DMA (alineadas a página; `admin`/`io` de 2 páginas,
+   `data` de `DATA_PAGES + 1` = 17 páginas);
+2. lee `CAP`, exige `MQES >= 16`, `MPSMIN=0` y obtiene `DSTRD`; deshabilita
+   `CC.EN`, espera `CSTS.RDY=0`, programa `AQA`, `ASQ`, `ACQ` y habilita con
+   `IOSQES=6`, `IOCQES=4` y `CSS=NVM`;
+3. ejecuta Identify Controller (`CNS=01h`) y Identify Namespace (`CNS=00h`,
+   `NSID=1`): serial/modelo/firmware, `NSZE`, `FLBAS`/`NLBAF` y `LBADS`;
+4. exige bloques lógicos de 512 bytes y un namespace no vacío;
+5. crea la I/O CQ (`QID=1`, depth 16, contigua, sin interrupciones) y la I/O SQ
+   (`QID=1`, depth 16, `CQID=1`).
 
-No hay doorbells, PRP lists, SGL ni MSI-X todavía.
+Cada comando se escribe en la SQ, se hace `fence(SeqCst)` y se toca el doorbell
+`0x1000 + (qid*2 [+1]) * (4 << DSTRD)`. La completion se sondea en la CQ
+leyendo la fase esperada; al consumirla se actualiza el head de la CQ y su
+doorbell. El presupuesto es `MAX_POLL_ITERATIONS` = 50M iteraciones; cada
+16384 iteraciones se consulta `CSTS.CFS`. Un timeout o un estado fatal se
+devuelve como `NvmeError::Timeout`/`ControllerFatal`, nunca como pánico.
 
-`IdentifyController` es un stub `repr(C)` de 4096 bytes. El prefijo cubre
-VID/SSVID, serial, modelo, firmware, RAB, IEEE, CMIC, MDTS, CNTLID, VER, RTD3
-y CTRATT; el resto queda reservado. Incluye helpers `*_str` para los campos
-ASCII.
+### PRP, comandos y errores
+
+La ventana de datos es contigua y alineada a página: 16 páginas de payload
+(64 KiB) y una página final para la PRP list.
+
+- 1 página: `PRP1 = base`, `PRP2 = 0`;
+- 2 páginas: `PRP1 = base`, `PRP2 = base + 4 KiB`;
+- más páginas: `PRP1 = base`, `PRP2 = página de lista`; la lista contiene las
+  direcciones físicas de las páginas 2..N.
+
+`read(offset, buf)` y `write(offset, data)` exigen longitud no nula, múltiplo de
+512, rango dentro de `NSZE`, offsets alineados y `<= MAX_IO_BYTES`; rellenan
+`cdw10/cdw11` con el LBA y `cdw12[15:0]` con `NLB-1`. `flush()` usa el opcode
+`0x00` sobre el namespace. `NvmeInfo` expone serial/modelo/firmware,
+`nsid`, `block_size`, `blocks` y `capacity_sectors()`.
+
+Los errores son tipados (`NvmeError`: `Timeout`, `QueueFull`,
+`InvalidArgument`, `NotSupported`, `NoNamespace`, `ControllerFatal`,
+`Kernel`, `Completion`, `UnexpectedCompletion`) y se convierten a
+`KernelError` para el bloque y los syscalls.
+
+### Límites
+
+- sin MSI-X ni interrupciones: polling con presupuesto;
+- sin IOMMU: direcciones físicas directas (el kernel usa identidad/direct map
+  para el DMA);
+- sin SGL, sin PRP list de más de una página y sin colas múltiples;
+- un único namespace (`NSID=1`) y solo bloques lógicos de 512 bytes;
+- una sola petición en vuelo y como máximo 64 KiB por comando;
+- el DMA se asigna en el kernel y no se libera (no hay free de frames);
+- BAR0 debe quedar fuera del identity map del kernel (QEMU/OVMF lo asigna en
+  `0xc000000000`); un BAR por debajo del rango mapeado por huge pages requiere
+  split de página y no está soportado.
 
 ## 2. xHCI (`xhci.rs`)
 

@@ -15,13 +15,16 @@
 //!   resource bookkeeping, polling driver and mock device ([`virtio_gpu`]);
 //! - the virtio-input protocol, configuration selectors, feature negotiation,
 //!   polling device and mock event queue ([`virtio_input`]);
-//! - NVMe command/completion/queue skeletons and Identify Controller
-//!   ([`nvme`]);
+//! - NVMe command/completion/queue ABI, Identify Controller and the polling
+//!   controller driver with PRP-based read/write/flush ([`nvme`]);
 //! - xHCI TRBs, ring cursors and type/completion constants ([`xhci`]);
 //! - RSDP/table-header parsing and ACPI checksum validation ([`acpi`]);
 //! - the CMOS real-time clock and Unix-time conversion ([`rtc`]).
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
+
+#[cfg(test)]
+extern crate std;
 
 pub mod acpi;
 pub mod driver;
@@ -41,7 +44,9 @@ pub use driver::{
     X86PortIo,
 };
 pub use nvme::{
-    Completion, CompletionQueue, CompletionStatus, IdentifyController, NvmeCommand, SubmissionQueue,
+    Completion, CompletionQueue, CompletionStatus, IdentifyController, NvmeCommand, NvmeController,
+    NvmeDma, NvmeError, NvmeInfo, SubmissionQueue, decode_completion, encode_command,
+    encode_completion,
 };
 pub use pci::{Bar, LegacyPciConfig, PciAddress, PciClass, PciConfig};
 pub use rtc::{CmosRtc, RtcDateTime, RtcError, RtcRegisters};

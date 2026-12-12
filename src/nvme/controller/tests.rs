@@ -9,6 +9,8 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use super::*;
 use crate::nvme::{SubmissionQueue, status_code};
+use crate::pci::test_support::FakePciConfig;
+use crate::pci::{CAP_ID_MSIX, CAPABILITY_POINTER, STATUS_CAPABILITY_LIST, STATUS_REGISTER};
 use kernel_core::mmio::MmioRegion;
 
 /// Heap-backed DMA region with a fixed physical base.
@@ -64,8 +66,8 @@ impl NvmeDma for MockDma {
 static NEXT_MMIO: AtomicU64 = AtomicU64::new(0x1000);
 
 fn test_controller(poll_limit: u32) -> NvmeController<MmioRegion, MockDma> {
-    let mmio_phys = NEXT_MMIO.fetch_add(0x2000, Ordering::Relaxed);
-    let regs = MmioRegion::test_buffer(PhysAddr::new(mmio_phys), 0x2000).expect("test MMIO");
+    let mmio_phys = NEXT_MMIO.fetch_add(0x4000, Ordering::Relaxed);
+    let regs = MmioRegion::test_buffer(PhysAddr::new(mmio_phys), 0x4000).expect("test MMIO");
     let admin = MockDma::new(0x10_0000, 2 * PAGE);
     let io = MockDma::new(0x20_0000, 2 * PAGE);
     let data = MockDma::new(0x30_0000, (DATA_PAGES + 1) * PAGE);
@@ -102,6 +104,7 @@ fn test_controller(poll_limit: u32) -> NvmeController<MmioRegion, MockDma> {
             blocks: 32_768,
         },
         poll_limit,
+        msix_active: false,
     }
 }
 
@@ -315,4 +318,164 @@ fn error_mapping_is_typed() {
         NvmeError::from(KernelError::NoMemory),
         NvmeError::Kernel(KernelError::NoMemory)
     );
+}
+
+const MSIX_CAP: u16 = 0x60;
+const MSIX_TABLE: u32 = 0x2000;
+const MSIX_PBA: u32 = 0x3000;
+const MSIX_VECTOR: u8 = 0x51;
+const MSIX_APIC_ID: u8 = 0x20;
+
+fn msix_config(vectors: u16, table_bar: u32) -> FakePciConfig {
+    let mut config = FakePciConfig::new();
+    config.poke16(STATUS_REGISTER, STATUS_CAPABILITY_LIST);
+    config.poke8(CAPABILITY_POINTER, MSIX_CAP as u8);
+    config.set_capability(MSIX_CAP, CAP_ID_MSIX, 0);
+    config.poke16(MSIX_CAP + 2, vectors - 1);
+    config.poke32(MSIX_CAP + 4, MSIX_TABLE | table_bar);
+    config.poke32(MSIX_CAP + 8, MSIX_PBA | table_bar);
+    config
+}
+
+fn msix_bars(table_base: u64, table_bar: usize) -> [Bar; 6] {
+    let mut bars = [Bar::None; 6];
+    bars[table_bar] = Bar::memory(PhysAddr::new(table_base), 0x4000, false).expect("table BAR");
+    bars
+}
+
+fn preload_admin(controller: &mut NvmeController<MmioRegion, MockDma>, count: u16) {
+    for id in 1..=count {
+        push_success(&mut controller.admin, usize::from(id - 1), id);
+    }
+}
+
+#[test]
+fn msix_programs_entry_zero_and_arms_io_interrupts() {
+    use crate::pci::msix::{MSIX_CONTROL_ENABLE, MSIX_MESSAGE_CONTROL};
+
+    let mut controller = test_controller(4096);
+    let mut config = msix_config(4, 0);
+    let address = PciAddress::new(0, 0, 0).expect("address");
+    preload_admin(&mut controller, 4);
+
+    let vectors = controller
+        .enable_msix(
+            &mut config,
+            address,
+            &msix_bars(0x4000_0000, 0),
+            MSIX_APIC_ID,
+            MSIX_VECTOR,
+        )
+        .expect("enable MSI-X");
+    assert_eq!(vectors, 4);
+    assert!(controller.msix_active());
+    // The flat test buffer does not model INTMC clearing INTMS: both writes
+    // are visible as all-ones dwords in their own registers.
+    assert_eq!(controller.interrupt_cause().expect("INTMS"), u32::MAX);
+
+    let regs = controller.regs.test_bytes();
+    assert_eq!(
+        u32_at(regs, MSIX_TABLE as usize),
+        0xfee2_0000,
+        "message address"
+    );
+    assert_eq!(u32_at(regs, MSIX_TABLE as usize + 4), 0, "address high");
+    assert_eq!(
+        u32_at(regs, MSIX_TABLE as usize + 8),
+        u32::from(MSIX_VECTOR),
+        "message data"
+    );
+    assert_eq!(u32_at(regs, MSIX_TABLE as usize + 12), 0, "unmasked entry");
+    assert_eq!(u32_at(regs, 0x10), u32::MAX, "INTMC unmasks every vector");
+
+    let control = config
+        .read16(address, MSIX_CAP + MSIX_MESSAGE_CONTROL)
+        .expect("message control");
+    assert_eq!(control & MSIX_CONTROL_ENABLE, MSIX_CONTROL_ENABLE);
+    assert_eq!(control & 0x07ff, 3, "table size preserved");
+
+    let admin = &controller.admin.data;
+    assert_eq!(admin[0], admin_opcode::DELETE_IO_SQ);
+    assert_eq!(admin[64], admin_opcode::DELETE_IO_CQ);
+    assert_eq!(admin[128], admin_opcode::CREATE_IO_CQ);
+    assert_eq!(admin[192], admin_opcode::CREATE_IO_SQ);
+    assert_eq!(
+        u32_at(admin, 128 + 44) & (1 << 1),
+        1 << 1,
+        "Create I/O CQ sets IEN"
+    );
+}
+
+#[test]
+fn msix_without_capability_leaves_polling_active() {
+    let mut controller = test_controller(64);
+    let mut config = FakePciConfig::new();
+    let address = PciAddress::new(0, 0, 0).expect("address");
+
+    assert_eq!(
+        controller.enable_msix(
+            &mut config,
+            address,
+            &msix_bars(0x4000_0000, 0),
+            MSIX_APIC_ID,
+            MSIX_VECTOR
+        ),
+        Err(NvmeError::NotSupported)
+    );
+    assert!(!controller.msix_active());
+}
+
+#[test]
+fn msix_table_outside_bar0_uses_the_mapped_window() {
+    use crate::pci::msix::{MSIX_CONTROL_ENABLE, MSIX_MESSAGE_CONTROL};
+
+    let mut controller = test_controller(4096);
+    let mut config = msix_config(2, 3);
+    let address = PciAddress::new(0, 0, 0).expect("address");
+    preload_admin(&mut controller, 4);
+
+    assert_eq!(
+        controller.enable_msix(
+            &mut config,
+            address,
+            &msix_bars(0x4000_0000, 3),
+            MSIX_APIC_ID,
+            MSIX_VECTOR
+        ),
+        Err(NvmeError::NotSupported)
+    );
+
+    let window_phys = NEXT_MMIO.fetch_add(0x4000, Ordering::Relaxed);
+    let mut window = MmioRegion::test_buffer(PhysAddr::new(window_phys), 0x4000).expect("window");
+    let vectors = controller
+        .enable_msix_with_table(
+            &mut config,
+            address,
+            &msix_bars(0x4000_0000, 3),
+            &mut window,
+            MSIX_APIC_ID,
+            MSIX_VECTOR,
+        )
+        .expect("enable MSI-X with window");
+    assert_eq!(vectors, 2);
+    assert!(controller.msix_active());
+    assert_eq!(
+        u32_at(window.test_bytes(), MSIX_TABLE as usize),
+        0xfee2_0000
+    );
+    let control = config
+        .read16(address, MSIX_CAP + MSIX_MESSAGE_CONTROL)
+        .expect("message control");
+    assert_eq!(control & MSIX_CONTROL_ENABLE, MSIX_CONTROL_ENABLE);
+}
+
+#[test]
+fn mask_and_unmask_use_intms_and_intmc() {
+    let mut controller = test_controller(64);
+    controller.mask_interrupts().expect("mask");
+    assert_eq!(controller.interrupt_cause().expect("INTMS"), u32::MAX);
+    controller.unmask_interrupts().expect("unmask");
+    let regs = controller.regs.test_bytes();
+    assert_eq!(u32_at(regs, 0x0c), u32::MAX, "INTMS write");
+    assert_eq!(u32_at(regs, 0x10), u32::MAX, "INTMC write");
 }

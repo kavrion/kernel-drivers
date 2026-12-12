@@ -15,11 +15,14 @@
 //!   PRP-list page.
 //!
 //! Transfers are synchronous: one command is in flight and the driver spins on
-//! the completion queue with a bounded iteration budget. There is no MSI-X, no
-//! interrupt path, no SGL and no IOMMU. The data window limits a single I/O to
-//! [`MAX_IO_BYTES`]; the kernel block adapter splits larger requests. Only
-//! namespace 1 and 512-byte logical blocks are supported; anything else fails
-//! with [`NvmeError::NotSupported`] instead of guessing.
+//! the completion queue with a bounded iteration budget. MSI-X is optional:
+//! [`NvmeController::enable_msix`] programs entry 0 and recreates the I/O CQ
+//! with `IEN=1`, while every completion is still polled so a masked or missing
+//! interrupt never stalls the device. There is no SGL and no IOMMU. The data
+//! window limits a single I/O to [`MAX_IO_BYTES`]; the kernel block adapter
+//! splits larger requests. Only namespace 1 and 512-byte logical blocks are
+//! supported; anything else fails with [`NvmeError::NotSupported`] instead of
+//! guessing.
 
 use core::fmt;
 use core::mem::size_of;
@@ -29,6 +32,11 @@ use kernel_core::dma::DmaBuffer;
 use kernel_core::mem::{PAGE_SIZE, PhysAddr};
 use kernel_core::mmio::MmioAccess;
 use kernel_core::{KernelError, KernelResult};
+
+use crate::pci::{
+    BAR_COUNT, Bar, CAP_ID_MSIX, MsixCapability, MsixTable, PciAddress, PciConfig, find_capability,
+    x86_msi_address, x86_msi_data,
+};
 
 use super::{
     ADMIN_QUEUE_ID, Completion, CompletionQueue, NvmeCommand, SubmissionQueue, admin_opcode,
@@ -61,6 +69,8 @@ pub const LOGICAL_BLOCK_SIZE: u32 = 512;
 /// Controller register offsets (NVMe 2.x, BAR0).
 mod reg {
     pub const CAP: usize = 0x00;
+    pub const INTMS: usize = 0x0c;
+    pub const INTMC: usize = 0x10;
     pub const CC: usize = 0x14;
     pub const CSTS: usize = 0x1c;
     pub const AQA: usize = 0x24;
@@ -272,6 +282,7 @@ pub struct NvmeController<A: MmioAccess, D: NvmeDma> {
     next_command_id: u16,
     info: NvmeInfo,
     poll_limit: u32,
+    msix_active: bool,
 }
 
 impl<A: MmioAccess, D: NvmeDma> NvmeController<A, D> {
@@ -315,6 +326,7 @@ impl<A: MmioAccess, D: NvmeDma> NvmeController<A, D> {
             next_command_id: 1,
             info: NvmeInfo::empty(),
             poll_limit: MAX_POLL_ITERATIONS,
+            msix_active: false,
         };
         controller.reset()?;
         controller.identify_controller()?;
@@ -332,6 +344,91 @@ impl<A: MmioAccess, D: NvmeDma> NvmeController<A, D> {
     /// Identify data for the active namespace.
     pub const fn info(&self) -> &NvmeInfo {
         &self.info
+    }
+
+    /// Whether MSI-X is enabled and the I/O completion queue raises
+    /// interrupts (`IEN=1`).
+    pub const fn msix_active(&self) -> bool {
+        self.msix_active
+    }
+
+    /// Program MSI-X entry 0 and enable message delivery.
+    ///
+    /// The table must live in BAR0 (`BIR=0`), which is the layout used by the
+    /// QEMU NVMe function; the window is the controller's own `regs` mapping.
+    /// The I/O CQ is recreated with `IEN=1` after the table is programmed.
+    /// Completions remain polled, so a lost interrupt does not stall the
+    /// driver.
+    ///
+    /// The caller registers the handler for `vector` before calling this.
+    /// Returns the number of vectors advertised by the capability.
+    #[allow(clippy::too_many_arguments)]
+    pub fn enable_msix<C: PciConfig>(
+        &mut self,
+        config: &mut C,
+        address: PciAddress,
+        bars: &[Bar; BAR_COUNT as usize],
+        apic_id: u8,
+        vector: u8,
+    ) -> Result<usize, NvmeError> {
+        let capability = find_capability(config, address, CAP_ID_MSIX)
+            .map_err(map_pci_error)?
+            .ok_or(NvmeError::NotSupported)?;
+        let msix = MsixCapability::parse(config, address, capability)?;
+        if msix.table_bar() != 0 {
+            return Err(NvmeError::NotSupported);
+        }
+        self.mask_interrupts()?;
+        let vectors =
+            program_msix_table(config, address, bars, msix, &mut self.regs, apic_id, vector)?;
+        self.finish_msix(vectors)
+    }
+
+    /// Program MSI-X entry 0 through an explicitly mapped table window.
+    ///
+    /// Used when the capability places the table in a BAR other than BAR0.
+    /// The window must cover the table at [`MsixCapability::table_offset`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn enable_msix_with_table<C: PciConfig, W: MmioAccess>(
+        &mut self,
+        config: &mut C,
+        address: PciAddress,
+        bars: &[Bar; BAR_COUNT as usize],
+        table_window: &mut W,
+        apic_id: u8,
+        vector: u8,
+    ) -> Result<usize, NvmeError> {
+        let capability = find_capability(config, address, CAP_ID_MSIX)
+            .map_err(map_pci_error)?
+            .ok_or(NvmeError::NotSupported)?;
+        let msix = MsixCapability::parse(config, address, capability)?;
+        self.mask_interrupts()?;
+        let vectors =
+            program_msix_table(config, address, bars, msix, table_window, apic_id, vector)?;
+        self.finish_msix(vectors)
+    }
+
+    /// Read the interrupt mask register (`INTMS`).
+    ///
+    /// NVMe has no separate interrupt-cause register: the MSI-X pending-bit
+    /// array in BAR0 carries pending vectors and `INTMS` reports which vectors
+    /// are masked. A zero bit means the vector is unmasked.
+    pub fn interrupt_cause(&self) -> Result<u32, NvmeError> {
+        self.regs.read_u32(reg::INTMS).map_err(NvmeError::Kernel)
+    }
+
+    /// Mask every interrupt vector by writing `INTMS` all ones.
+    pub fn mask_interrupts(&mut self) -> Result<(), NvmeError> {
+        self.regs
+            .write_u32(reg::INTMS, u32::MAX)
+            .map_err(NvmeError::Kernel)
+    }
+
+    /// Unmask every interrupt vector by writing `INTMC` all ones.
+    pub fn unmask_interrupts(&mut self) -> Result<(), NvmeError> {
+        self.regs
+            .write_u32(reg::INTMC, u32::MAX)
+            .map_err(NvmeError::Kernel)
     }
 
     /// Read `buf.len()` bytes starting at byte `offset`.
@@ -470,8 +567,9 @@ impl<A: MmioAccess, D: NvmeDma> NvmeController<A, D> {
     fn create_io_queues(&mut self) -> Result<(), NvmeError> {
         let mut command = NvmeCommand::new(admin_opcode::CREATE_IO_CQ);
         command.cdw10 = ((IO_QUEUE_DEPTH - 1) << 16) | u32::from(IO_QUEUE_ID);
-        // Physically contiguous CQ; interrupts stay disabled (polling).
-        command.cdw11 = 1;
+        // Physically contiguous CQ. `IEN` (cdw11 bit 1) is only set when
+        // MSI-X is active; polling remains the completion path either way.
+        command.cdw11 = 1 | if self.msix_active { 1 << 1 } else { 0 };
         command.prp1 = self.io_cq.base().get();
         self.submit_admin(command)?;
 
@@ -481,6 +579,47 @@ impl<A: MmioAccess, D: NvmeDma> NvmeController<A, D> {
         command.prp1 = self.io_sq.base().get();
         self.submit_admin(command)?;
         Ok(())
+    }
+
+    /// Delete the I/O queues before recreating them with new interrupt state.
+    ///
+    /// NVMe requires the SQ to be deleted before its CQ; both queues must be
+    /// empty, which holds because transfers are synchronous.
+    fn delete_io_queues(&mut self) -> Result<(), NvmeError> {
+        let mut command = NvmeCommand::new(admin_opcode::DELETE_IO_SQ);
+        command.cdw10 = u32::from(IO_QUEUE_ID);
+        self.submit_admin(command)?;
+        let mut command = NvmeCommand::new(admin_opcode::DELETE_IO_CQ);
+        command.cdw10 = u32::from(IO_QUEUE_ID);
+        self.submit_admin(command)?;
+        self.io_sq.reset();
+        self.io_cq.reset();
+        Ok(())
+    }
+
+    /// Recreate the I/O queues with the current [`Self::msix_active`] state.
+    fn recreate_io_queues(&mut self) -> Result<(), NvmeError> {
+        self.delete_io_queues()?;
+        self.create_io_queues()
+    }
+
+    /// Finish MSI-X bring-up: arm `IEN=1` on the I/O CQ and unmask.
+    ///
+    /// If the interrupt-mode queues cannot be recreated, the driver falls back
+    /// to a polling-only CQ and reports the original error; the device stays
+    /// usable instead of leaving the block layer without a queue.
+    fn finish_msix(&mut self, vectors: usize) -> Result<usize, NvmeError> {
+        self.msix_active = true;
+        if let Err(error) = self.recreate_io_queues() {
+            self.msix_active = false;
+            let _ = self.delete_io_queues();
+            return match self.create_io_queues() {
+                Ok(()) => Err(error),
+                Err(fallback) => Err(fallback),
+            };
+        }
+        self.unmask_interrupts()?;
+        Ok(vectors)
     }
 
     // -- command submission --------------------------------------------
@@ -705,6 +844,42 @@ fn queue_offset(
     start.checked_add(offset).ok_or(NvmeError::InvalidArgument)
 }
 
+/// Validate and program MSI-X entry 0, then enable the capability.
+///
+/// The function mask stays asserted while the table is written, so no
+/// interrupt can escape for an entry that has not been configured yet. On
+/// failure the capability is left disabled.
+#[allow(clippy::too_many_arguments)]
+fn program_msix_table<C: PciConfig, W: MmioAccess>(
+    config: &mut C,
+    address: PciAddress,
+    bars: &[Bar; BAR_COUNT as usize],
+    mut msix: MsixCapability,
+    table_window: &mut W,
+    apic_id: u8,
+    vector: u8,
+) -> Result<usize, NvmeError> {
+    msix.validate_bars(bars)?;
+    msix.set_function_mask(config, address, true)?;
+    let result: KernelResult<usize> = (|| {
+        let mut table = MsixTable::new(table_window, &msix)?;
+        table.mask_all()?;
+        table.program(0, u64::from(x86_msi_address(apic_id)), x86_msi_data(vector))?;
+        Ok(table.len())
+    })();
+    match result {
+        Ok(vectors) => {
+            msix.set_function_mask(config, address, false)?;
+            msix.set_enabled(config, address, true)?;
+            Ok(vectors)
+        }
+        Err(error) => {
+            let _ = msix.set_enabled(config, address, false);
+            Err(NvmeError::Kernel(error))
+        }
+    }
+}
+
 fn validate_region<D: NvmeDma>(region: &D, minimum: usize) -> Result<(), NvmeError> {
     if region.len() < minimum || !region.len().is_multiple_of(PAGE) {
         return Err(NvmeError::InvalidArgument);
@@ -719,6 +894,14 @@ fn validate_region<D: NvmeDma>(region: &D, minimum: usize) -> Result<(), NvmeErr
 fn map_queue_error(error: KernelError) -> NvmeError {
     match error {
         KernelError::Busy | KernelError::WouldBlock => NvmeError::QueueFull,
+        other => NvmeError::Kernel(other),
+    }
+}
+
+/// Keep a missing or unusable PCI capability typed as `NotSupported`.
+fn map_pci_error(error: KernelError) -> NvmeError {
+    match error {
+        KernelError::NotSupported => NvmeError::NotSupported,
         other => NvmeError::Kernel(other),
     }
 }

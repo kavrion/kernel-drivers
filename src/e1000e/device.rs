@@ -21,6 +21,10 @@ use core::sync::atomic::{Ordering, fence};
 
 use kernel_core::mmio::MmioAccess;
 
+use crate::pci::{
+    BAR_COUNT, Bar, MsixCapability, MsixTable, PciAddress, PciConfig, x86_msi_address, x86_msi_data,
+};
+
 use super::dma::Dma;
 use super::error::E1000eError;
 use super::regs;
@@ -144,6 +148,7 @@ pub struct E1000e<A: MmioAccess, D: Dma> {
     reset_poll_limit: u32,
     stats: E1000eStats,
     last_tx_error: Option<u8>,
+    interrupts_enabled: bool,
 }
 
 impl<A: MmioAccess, D: Dma> E1000e<A, D> {
@@ -198,6 +203,7 @@ impl<A: MmioAccess, D: Dma> E1000e<A, D> {
             reset_poll_limit: options.reset_poll_limit,
             stats: E1000eStats::default(),
             last_tx_error: None,
+            interrupts_enabled: false,
         };
 
         device.reset()?;
@@ -217,6 +223,54 @@ impl<A: MmioAccess, D: Dma> E1000e<A, D> {
     /// MAC address read from RAL0/RAH0 during init.
     pub const fn mac(&self) -> [u8; 6] {
         self.mac
+    }
+
+    /// Program MSI-X vector 0 and enable the receiver/transmit interrupts.
+    ///
+    /// The MSI-X table must live in BAR0. The caller installs the handler for
+    /// `vector` before calling this method. Returns the number of vectors
+    /// advertised by the device.
+    #[allow(clippy::too_many_arguments)]
+    pub fn enable_msix<C: PciConfig, W: MmioAccess>(
+        &mut self,
+        config: &mut C,
+        address: PciAddress,
+        bars: &[Bar; BAR_COUNT as usize],
+        mut msix: MsixCapability,
+        table_window: &mut W,
+        apic_id: u8,
+        vector: u8,
+    ) -> Result<usize, E1000eError> {
+        msix.validate_bars(bars)?;
+        msix.set_function_mask(config, address, true)?;
+        let vectors = {
+            let mut table = MsixTable::new(table_window, &msix)?;
+            table.mask_all()?;
+            table.program(0, u64::from(x86_msi_address(apic_id)), x86_msi_data(vector))?;
+            table.len()
+        };
+        msix.set_function_mask(config, address, false)?;
+        msix.set_enabled(config, address, true)?;
+        let ctrl_ext = self.read32(regs::CTRL_EXT)?;
+        self.write32(regs::CTRL_EXT, ctrl_ext | regs::CTRL_EXT_IAME)?;
+        self.write32(regs::IVAR, regs::IVAR_ALL_VECTOR0)?;
+        self.write32(regs::EIAC, regs::EIAC_MSIX)?;
+        self.write32(
+            regs::IMS,
+            regs::IMS_RXQ0
+                | regs::IMS_TXQ0
+                | regs::IMS_OTHER
+                | regs::IMS_RXT0
+                | regs::IMS_RXDMT0
+                | regs::IMS_TXDW,
+        )?;
+        self.interrupts_enabled = true;
+        Ok(vectors)
+    }
+
+    /// Read and clear the interrupt cause register.
+    pub fn interrupt_cause(&mut self) -> Result<u32, E1000eError> {
+        self.read32(regs::ICR)
     }
 
     /// Cached link state, refreshed by [`Self::service`].
@@ -371,6 +425,18 @@ impl<A: MmioAccess, D: Dma> E1000e<A, D> {
     /// The network adapter calls this before/after [`Self::receive`] so the TX
     /// ring does not fill up while the stack polls for input.
     pub fn service(&mut self) -> Result<ServiceReport, E1000eError> {
+        let _ = self.read32(regs::ICR)?;
+        if self.interrupts_enabled {
+            self.write32(
+                regs::IMS,
+                regs::IMS_RXQ0
+                    | regs::IMS_TXQ0
+                    | regs::IMS_OTHER
+                    | regs::IMS_RXT0
+                    | regs::IMS_RXDMT0
+                    | regs::IMS_TXDW,
+            )?;
+        }
         let reclaimed = self.reclaim_tx()?;
         let previous = self.link_up;
         self.link_up = self.read_link()?;
@@ -401,6 +467,7 @@ impl<A: MmioAccess, D: Dma> E1000e<A, D> {
     }
 
     fn mask_interrupts(&mut self) -> Result<(), E1000eError> {
+        self.interrupts_enabled = false;
         self.write32(regs::IMS, 0)?;
         self.write32(regs::IMC, u32::MAX)?;
         let _ = self.read32(regs::ICR)?;

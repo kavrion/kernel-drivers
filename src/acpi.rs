@@ -10,6 +10,7 @@ use core::iter::FusedIterator;
 use kernel_core::mem::PhysAddr;
 use kernel_core::{KernelError, KernelResult};
 
+pub mod aml;
 pub mod dmar;
 mod tables;
 

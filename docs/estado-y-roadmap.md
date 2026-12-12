@@ -2,6 +2,24 @@
 
 Detalle canónico: [tecnica/04-errores-tests-estado.md](tecnica/04-errores-tests-estado.md).
 
+## Cierre F5 software (2026-12-12)
+
+- VT-d real en `src/vtd.rs`: root/context tables, SLPT de 48 bits con hojas de
+  4 KiB y 2 MiB, `program_passthrough`, fault records, invalidación IOTLB por
+  QI y tests host. `kernel/src/iommu.rs` lo activa sobre RAM antes de los
+  drivers; `nvme-smoke.py` con `IOMMU_DEV=1` valida DMA traducido.
+- MSI-X en `src/pci/msix.rs`: capability, tabla/PBA con accesos de 32 bits,
+  mensajes x86 y programación de vectores. e1000e (0x50), NVMe (0x51) y xHCI
+  (0x52) usan MSI-X con IRQ real y sus smokes exigen `msix=1` e `irq>0`.
+- VT-d IR: `IrtEntry`, `enable_interrupt_remapping`, handles MSI, IRTA/IRE y
+  `identity_for_sid`/`program_device_domain`; `iommu-ir-smoke.py` valida
+  `intremap=on` y dominios por BDF. El aislamiento de rangos DMA queda
+  pendiente (SLPT identidad).
+- AML mínimo en `src/acpi/aml.rs`: namespace, `Name`/`Scope`/`Device`/`Method`,
+  `Package`/`Buffer`/integers, evaluador acotado y `\_S5`; el kernel hace
+  poweroff ACPI (`reboot(2)` y builtin `poweroff`) y el smoke AML lo verifica.
+- 273 tests host y clippy limpio.
+
 ## Estado
 
 - Modelo de dispositivo y recursos acotados: implementado.
@@ -25,14 +43,15 @@ Detalle canónico: [tecnica/04-errores-tests-estado.md](tecnica/04-errores-tests
   `EVIOCGBIT` vive en `kernel`.
 - NVMe: ABI de comando/completion y controlador completo por polling: reset,
   AQA/ASQ/ACQ, doorbells, Identify Controller/Namespace, Create I/O CQ/SQ,
-  PRP1/PRP2/PRP list, read/write/flush y errores tipados;
-  transporte, PRP/SGL y MSI-X pendientes.
+  PRP1/PRP2/PRP list, read/write/flush y errores tipados; su DMA pasa por el
+  IOMMU y usa MSI-X (vector 0x51) con polling de respaldo. Sin SGL.
 - e1000e (Intel 82574L): controlador completo por polling con BAR0 MMIO,
   reset, MAC de RAL0/RAH0, `RFCTL.EXTEN` limpio, rings legacy de 16 B,
   descriptores de 16 B, 16 buffers RX/TX, `transmit` asíncrono, `receive`/
   `poll` con reciclado, `service` de TX/link, errores tipados y una región DMA
-  de 66 KiB. Sin IRQ/MSI-X, VLAN, offloads, EEPROM/PHY ni varias colas; el
-  adaptador `NetDevice`, el bus master PCI y el smoke QEMU viven en
+  de 66 KiB. MSI-X habilitado (vector 0x50, IVAR/EIAC/IAME y tabla en BAR3) con
+  contador de IRQ; sin VLAN, offloads, EEPROM/PHY ni varias colas. El adaptador
+  `NetDevice`, el bus master PCI y el smoke QEMU viven en
   `kernel/src/e1000e.rs`, `kernel/src/net.rs` y
   `kernel-tests/qemu/e1000e-smoke.py`.
 - xHCI: TRB, cursores de anillo (`Ring`/`TrbRing`), controlador completo por
@@ -42,24 +61,22 @@ Detalle canónico: [tecnica/04-errores-tests-estado.md](tecnica/04-errores-tests
   teclado, sin hubs/streams/isochronous.
 - ACPI: RSDP v1/v2, cabecera de tabla, recorrido acotado XSDT/RSDT,
   inventario FACP/DSDT/SSDT (`AcpiTables`), MADT, MCFG, FADT y DMAR (VT-d) con
-  DRHD/RMRR/ATSR y device scopes, todo host-testeable. Sin intérprete AML y sin
-  programación del IOMMU (context tables, translation, fault handling): el
-  descubrimiento DMAR es el insumo para esa fase F5.
-- El controlador NVMe ya usa MMIO y DMA reales a través de `MmioAccess` y
-  `NvmeDma`; el kernel aporta `MmioRegion`/`DmaBuffer`. Siguen pendientes
-  MSI-X, IOMMU, SGL y varios namespaces.
-- La suite de host suma 199 tests: 181 previos (incluye ACPI XSDT/RSDT,
-  FADT/DSDT, DMAR con DRHD/RMRR/ATSR y los bloques xHCI/e1000e integrados), 17
-  del controlador e1000e (reset, MAC, rings, ownership, wrap y errores) y el
-  test extra de xHCI (scratchpads/contextos y SET_PROTOCOL boot).
+  DRHD/RMRR/ATSR y device scopes, todo host-testeable. Intérprete AML mínimo
+  (`acpi/aml.rs`) para `\_S5`, `_CRS`, `_PRT` y `_DSM`; remapping VT-d real
+  (`src/vtd.rs` + `kernel/src/iommu.rs`) con dominio identidad, fault records e
+  invalidación IOTLB. Sin interrupt remapping, ATS ni dominios por dispositivo.
+- El controlador NVMe usa MMIO y DMA reales a través de `MmioAccess` y
+  `NvmeDma`; el kernel aporta `MmioRegion`/`DmaBuffer` y el IOMMU traduce su
+  DMA. Siguen pendientes MSI-X/interrupciones, SGL y varios namespaces.
+- La suite de host suma 254 tests: incluye ACPI XSDT/RSDT, FADT/DSDT, DMAR,
+  los bloques xHCI/e1000e, 30 de VT-d/IR, 13 de MSI-X, 22 de AML y los nuevos NVMe/xHCI MSI-X.
   `src/acpi.rs` (1298 líneas) sigue pendiente de dividir según `estructura.md`;
   las responsabilidades nuevas viven en `acpi/tables.rs` y `acpi/dmar.rs`.
 
 ## Próximos pasos
 
-1. Enumerar el bus PCI con `LegacyPciConfig`, añadir ECAM (`MCFG`) sobre
-   `PhysAddr` y MSI-X; la decodificación de BARs (incluidos 64 bits) y las
-   capabilities ya están implementadas.
+1. Enumerar el bus PCI con `LegacyPciConfig` y añadir ECAM (`MCFG`) sobre
+   `PhysAddr`; MSI-X ya está implementado y e1000e lo usa.
 2. Completar virtio-pci: virtio-mmio, MSI-X/IOMMU y notificaciones con colas
    reales; integrar `LegacyVirtioPci` y `ModernVirtioPci` con `VirtioDevice`.
    Los protocolos `virtio::net` y `virtio::ninep` ya existen; el `MmioMapper`
@@ -70,18 +87,16 @@ Detalle canónico: [tecnica/04-errores-tests-estado.md](tecnica/04-errores-tests
 4. Integrar virtio-input: adaptar `EventQueue` a la split-ring, implementar
    `EventSink` sobre `kernel-gfx::input::EventQueue`, registrar
    `/dev/input/event0` y añadir `read`/`poll`/`EVIOCGNAME`/`EVIOCGBIT`.
-5. NVMe: MSI-X/interrupciones, IOMMU, SGL, más namespaces y flush de cola
-   múltiple; el camino de polling ya está integrado.
+5. NVMe: MSI-X/interrupciones, SGL, más namespaces y flush de cola múltiple;
+   el camino de polling y el DMA traducido por IOMMU ya están integrados.
 6. e1000e integrado en `kernel` (F5): enumeración `8086:10d3`, memory +
    bus master, BAR0, 17 frames DMA, `NetDevice` y smoke
    `-device e1000e,netdev=n0`; virtio-net sigue teniendo prioridad.
 7. Ampliar xHCI: MSI-X/IRQ, hubs, varios dispositivos y hot-plug; hoy el
    controlador cubre un teclado boot en un puerto root.
-8. Integrar `AcpiTables`/`Dmar` en `kernel/src/init.rs` (log
-   `kernel: iommu dmar units=N`) y añadir `-device intel-iommu` al smoke QEMU.
-9. F5/hardware: mapear DRHD, context tables, second-level translation, fault
-   queues e invalidación IOTLB; después, DMA coherente/streaming opcional.
-10. ACPICA o intérprete AML mínimo, si se necesita; extraerlo a
-    `libs/acpi-aml/` en lugar de meterlo en este crate.
+8. Interrupt remapping VT-d y dominios por dispositivo; el passthrough
+   identidad ya está activo.
+9. Extraer el intérprete AML a una librería propia cuando crezca (`_PRT`
+   completo, Embedded Controller, power resources).
 11. Tests de fuzz para descriptores/rings y pruebas QEMU de virtio/NVMe/e1000e/
     xHCI.

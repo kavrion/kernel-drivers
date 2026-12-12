@@ -3,6 +3,8 @@
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use super::*;
+use crate::pci::test_support::FakePciConfig;
+use crate::pci::{CAP_ID_MSIX, CAPABILITY_POINTER, STATUS_CAPABILITY_LIST, STATUS_REGISTER};
 use kernel_core::mmio::MmioRegion;
 
 const MMIO_LEN: usize = 0x4000;
@@ -117,6 +119,7 @@ fn controller(regs: MmioRegion, dma: MockDma) -> XhciController<MmioRegion, Mock
         ep1_in_flight: false,
         halted: false,
         poll_limit: 1000,
+        interrupts_enabled: false,
     }
 }
 
@@ -473,4 +476,153 @@ fn event_ring_cycle_bit_stops_empty_polls() {
     // The next slot still has cycle 0, so it is not consumed.
     assert_eq!(ctrl.pop_event().unwrap(), None);
     assert_eq!(ctrl.event.index(), 1);
+}
+
+const MSIX_CAP: u16 = 0x60;
+const MSIX_TABLE: u32 = 0x3000;
+const MSIX_PBA: u32 = 0x3800;
+const MSIX_VECTOR: u8 = 0x52;
+const MSIX_APIC_ID: u8 = 0x20;
+
+fn msix_config(vectors: u16, table_bar: u32) -> FakePciConfig {
+    let mut config = FakePciConfig::new();
+    config.poke16(STATUS_REGISTER, STATUS_CAPABILITY_LIST);
+    config.poke8(CAPABILITY_POINTER, MSIX_CAP as u8);
+    config.set_capability(MSIX_CAP, CAP_ID_MSIX, 0);
+    config.poke16(MSIX_CAP + 2, vectors - 1);
+    config.poke32(MSIX_CAP + 4, MSIX_TABLE | table_bar);
+    config.poke32(MSIX_CAP + 8, MSIX_PBA | table_bar);
+    config
+}
+
+fn msix_bars(table_base: u64, table_bar: usize) -> [Bar; 6] {
+    let mut bars = [Bar::None; 6];
+    bars[table_bar] = Bar::memory(PhysAddr::new(table_base), 0x4000, false).expect("table BAR");
+    bars
+}
+
+#[test]
+fn msix_programs_entry_zero_and_sets_iman_ie() {
+    use crate::pci::msix::{MSIX_CONTROL_ENABLE, MSIX_MESSAGE_CONTROL};
+
+    let regs = test_mmio();
+    let dma = MockDma::new(XhciLayout::new(0).unwrap().bytes());
+    let mut ctrl = controller(regs, dma);
+    let mut config = msix_config(1, 0);
+    let address = PciAddress::new(0, 0, 0).expect("address");
+
+    let vectors = ctrl
+        .enable_msix(
+            &mut config,
+            address,
+            &msix_bars(0x4000_0000, 0),
+            MSIX_APIC_ID,
+            MSIX_VECTOR,
+        )
+        .expect("enable MSI-X");
+    assert_eq!(vectors, 1);
+    assert!(ctrl.interrupts_enabled());
+
+    let bytes = ctrl.regs.test_bytes();
+    let table = MSIX_TABLE as usize;
+    assert_eq!(
+        u32::from_le_bytes(bytes[table..table + 4].try_into().expect("addr")),
+        0xfee2_0000
+    );
+    assert_eq!(
+        u32::from_le_bytes(bytes[table + 8..table + 12].try_into().expect("data")),
+        u32::from(MSIX_VECTOR)
+    );
+    assert_eq!(
+        u32::from_le_bytes(bytes[table + 12..table + 16].try_into().expect("control")),
+        0
+    );
+
+    let iman = ctrl.caps.rt_offset as usize + INTR0;
+    assert_eq!(
+        u32::from_le_bytes(bytes[iman..iman + 4].try_into().expect("IMAN")),
+        IMAN_IE
+    );
+    let usbcmd = usize::from(ctrl.caps.caplength) + OP_USBCMD;
+    assert_ne!(
+        u32::from_le_bytes(bytes[usbcmd..usbcmd + 4].try_into().expect("USBCMD")) & USBCMD_INTE,
+        0
+    );
+
+    let control = config
+        .read16(address, MSIX_CAP + MSIX_MESSAGE_CONTROL)
+        .expect("message control");
+    assert_eq!(control & MSIX_CONTROL_ENABLE, MSIX_CONTROL_ENABLE);
+}
+
+#[test]
+fn msix_without_capability_keeps_polling() {
+    let regs = test_mmio();
+    let dma = MockDma::new(XhciLayout::new(0).unwrap().bytes());
+    let mut ctrl = controller(regs, dma);
+    let mut config = FakePciConfig::new();
+    let address = PciAddress::new(0, 0, 0).expect("address");
+
+    assert_eq!(
+        ctrl.enable_msix(
+            &mut config,
+            address,
+            &msix_bars(0x4000_0000, 0),
+            MSIX_APIC_ID,
+            MSIX_VECTOR
+        ),
+        Err(XhciError::NotSupported)
+    );
+    assert!(!ctrl.interrupts_enabled());
+}
+
+#[test]
+fn msix_table_outside_bar0_uses_the_mapped_window() {
+    use crate::pci::msix::{MSIX_CONTROL_ENABLE, MSIX_MESSAGE_CONTROL};
+
+    let regs = test_mmio();
+    let dma = MockDma::new(XhciLayout::new(0).unwrap().bytes());
+    let mut ctrl = controller(regs, dma);
+    let mut config = msix_config(1, 3);
+    let address = PciAddress::new(0, 0, 0).expect("address");
+
+    assert_eq!(
+        ctrl.enable_msix(
+            &mut config,
+            address,
+            &msix_bars(0x4000_0000, 3),
+            MSIX_APIC_ID,
+            MSIX_VECTOR
+        ),
+        Err(XhciError::NotSupported)
+    );
+
+    let window_phys = NEXT_MMIO.fetch_add(MMIO_LEN as u64, Ordering::Relaxed);
+    let mut window =
+        MmioRegion::test_buffer(PhysAddr::new(window_phys), MMIO_LEN).expect("table window");
+    let vectors = ctrl
+        .enable_msix_with_table(
+            &mut config,
+            address,
+            &msix_bars(0x4000_0000, 3),
+            &mut window,
+            MSIX_APIC_ID,
+            MSIX_VECTOR,
+        )
+        .expect("enable MSI-X with window");
+    assert_eq!(vectors, 1);
+    assert!(ctrl.interrupts_enabled());
+    let table = MSIX_TABLE as usize;
+    assert_eq!(
+        u32::from_le_bytes(
+            window.test_bytes()[table..table + 4]
+                .try_into()
+                .expect("addr")
+        ),
+        0xfee2_0000
+    );
+    let control = config
+        .read16(address, MSIX_CAP + MSIX_MESSAGE_CONTROL)
+        .expect("message control");
+    assert_eq!(control & MSIX_CONTROL_ENABLE, MSIX_CONTROL_ENABLE);
 }

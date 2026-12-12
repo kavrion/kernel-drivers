@@ -21,11 +21,13 @@
 //! 5. poll the event ring and submit one Interrupt IN TRB at a time, decoding
 //!    eight-byte boot reports into evdev key edges.
 //!
-//! Limits: polling only (no MSI-X, no interrupts, no `IMAN.IE`), one boot
-//! keyboard on a root port, 32/64-byte contexts, one event ring segment and no
-//! streams/isochronous transfers. Command and transfer completion budgets are
-//! bounded; every failure is a typed [`XhciError`] and never a panic. The DMA
-//! window is never released because `DmaBuffer` has no free path yet.
+//! Limits: polling with an optional MSI-X path ([`XhciController::enable_msix`]
+//! sets `IMAN.IE`; [`XhciController::poll_events`] always drains the event ring
+//! as the safety net), one boot keyboard on a root port, 32/64-byte contexts,
+//! one event ring segment and no streams/isochronous transfers. Command and
+//! transfer completion budgets are bounded; every failure is a typed
+//! [`XhciError`] and never a panic. The DMA window is never released because
+//! `DmaBuffer` has no free path yet.
 
 use core::sync::atomic::{Ordering, fence};
 
@@ -33,6 +35,11 @@ use kernel_core::dma::DmaBuffer;
 use kernel_core::mem::{PAGE_SIZE, PhysAddr};
 use kernel_core::mmio::MmioAccess;
 use kernel_core::{KernelError, KernelResult};
+
+use crate::pci::{
+    BAR_COUNT, Bar, CAP_ID_MSIX, MsixCapability, MsixTable, PciAddress, PciConfig, find_capability,
+    x86_msi_address, x86_msi_data,
+};
 
 use super::hid::{self, BootKeyboard, KEY_BITMAP_BYTES, REPORT_BYTES, ReportEdges};
 use super::{Trb, TrbRing, completion_code, trb_type};
@@ -79,6 +86,7 @@ const OP_PORTS: usize = 0x400;
 // USBCMD bits.
 const USBCMD_RUN: u32 = 1 << 0;
 const USBCMD_HCRST: u32 = 1 << 1;
+const USBCMD_INTE: u32 = 1 << 2;
 // USBSTS bits.
 const USBSTS_HCH: u32 = 1 << 0;
 const USBSTS_CNR: u32 = 1 << 11;
@@ -110,6 +118,7 @@ const PORTSC_CHANGE: u32 =
 // Interrupter 0 registers (relative to RTSOFF).
 const INTR0: usize = 0x20;
 const IMAN_IP: u32 = 1 << 0;
+const IMAN_IE: u32 = 1 << 1;
 const ERSTSZ: usize = 0x08;
 const ERSTBA: usize = 0x10;
 const ERDP: usize = 0x18;
@@ -732,6 +741,7 @@ pub struct XhciController<A: MmioAccess, D: XhciDma> {
     ep1_in_flight: bool,
     halted: bool,
     poll_limit: u32,
+    interrupts_enabled: bool,
 }
 
 impl<A: MmioAccess, D: XhciDma> XhciController<A, D> {
@@ -770,6 +780,7 @@ impl<A: MmioAccess, D: XhciDma> XhciController<A, D> {
             ep1_in_flight: false,
             halted: false,
             poll_limit: MAX_POLL_ITERATIONS,
+            interrupts_enabled: false,
         };
         controller.reset()?;
         controller.program()?;
@@ -792,6 +803,73 @@ impl<A: MmioAccess, D: XhciDma> XhciController<A, D> {
     /// DMA layout in use.
     pub const fn layout(&self) -> &XhciLayout {
         &self.layout
+    }
+
+    /// Whether MSI-X is enabled and interrupter 0 asserts `IMAN.IE`.
+    pub const fn interrupts_enabled(&self) -> bool {
+        self.interrupts_enabled
+    }
+
+    /// Program MSI-X entry 0, enable the capability and set `IMAN.IE`.
+    ///
+    /// The table must live in BAR0 (`BIR=0`), the layout used by the QEMU
+    /// xHCI function; the controller's `regs` mapping is used as the table
+    /// window. The caller registers the handler for `vector` first. Polling
+    /// remains active, so an interrupt lost while masked is still drained.
+    #[allow(clippy::too_many_arguments)]
+    pub fn enable_msix<C: PciConfig>(
+        &mut self,
+        config: &mut C,
+        address: PciAddress,
+        bars: &[Bar; BAR_COUNT as usize],
+        apic_id: u8,
+        vector: u8,
+    ) -> Result<usize, XhciError> {
+        let capability = find_capability(config, address, CAP_ID_MSIX)
+            .map_err(map_pci_error)?
+            .ok_or(XhciError::NotSupported)?;
+        let msix = MsixCapability::parse(config, address, capability)?;
+        if msix.table_bar() != 0 {
+            return Err(XhciError::NotSupported);
+        }
+        let vectors =
+            program_msix_table(config, address, bars, msix, &mut self.regs, apic_id, vector)?;
+        self.enable_interrupter(vectors)
+    }
+
+    /// Program MSI-X entry 0 through an explicitly mapped table window.
+    ///
+    /// Used when the capability places the table in a BAR other than BAR0.
+    #[allow(clippy::too_many_arguments)]
+    pub fn enable_msix_with_table<C: PciConfig, W: MmioAccess>(
+        &mut self,
+        config: &mut C,
+        address: PciAddress,
+        bars: &[Bar; BAR_COUNT as usize],
+        table_window: &mut W,
+        apic_id: u8,
+        vector: u8,
+    ) -> Result<usize, XhciError> {
+        let capability = find_capability(config, address, CAP_ID_MSIX)
+            .map_err(map_pci_error)?
+            .ok_or(XhciError::NotSupported)?;
+        let msix = MsixCapability::parse(config, address, capability)?;
+        let vectors =
+            program_msix_table(config, address, bars, msix, table_window, apic_id, vector)?;
+        self.enable_interrupter(vectors)
+    }
+
+    /// Clear `IMAN.IP`, enable `USBCMD.INTE` and set `IMAN.IE`.
+    ///
+    /// `USBCMD.INTE` gates every interrupter: without it the host controller
+    /// never raises a message even when `IMAN.IE` and `IMAN.IP` are set.
+    /// Polling still drains the ring.
+    fn enable_interrupter(&mut self, vectors: usize) -> Result<usize, XhciError> {
+        let command = self.op_read(OP_USBCMD)?;
+        self.op_write(OP_USBCMD, command | USBCMD_INTE)?;
+        self.intr_write(0x00, IMAN_IE)?;
+        self.interrupts_enabled = true;
+        Ok(vectors)
     }
 
     /// Slot id assigned to the keyboard (0 before enumeration).
@@ -1693,6 +1771,49 @@ fn dma_address<D: XhciDma>(dma: &D, offset: usize) -> Result<PhysAddr, XhciError
         .checked_add(offset as u64)
         .map(PhysAddr::new)
         .ok_or(XhciError::InvalidArgument)
+}
+
+/// Keep a missing or unusable PCI capability typed as `NotSupported`.
+fn map_pci_error(error: KernelError) -> XhciError {
+    match error {
+        KernelError::NotSupported => XhciError::NotSupported,
+        other => XhciError::Kernel(other),
+    }
+}
+
+/// Validate and program MSI-X entry 0, then enable the capability.
+///
+/// The function mask is asserted while the table is written and the
+/// capability is disabled again on failure.
+#[allow(clippy::too_many_arguments)]
+fn program_msix_table<C: PciConfig, W: MmioAccess>(
+    config: &mut C,
+    address: PciAddress,
+    bars: &[Bar; BAR_COUNT as usize],
+    mut msix: MsixCapability,
+    table_window: &mut W,
+    apic_id: u8,
+    vector: u8,
+) -> Result<usize, XhciError> {
+    msix.validate_bars(bars)?;
+    msix.set_function_mask(config, address, true)?;
+    let result: KernelResult<usize> = (|| {
+        let mut table = MsixTable::new(table_window, &msix)?;
+        table.mask_all()?;
+        table.program(0, u64::from(x86_msi_address(apic_id)), x86_msi_data(vector))?;
+        Ok(table.len())
+    })();
+    match result {
+        Ok(vectors) => {
+            msix.set_function_mask(config, address, false)?;
+            msix.set_enabled(config, address, true)?;
+            Ok(vectors)
+        }
+        Err(error) => {
+            let _ = msix.set_enabled(config, address, false);
+            Err(XhciError::Kernel(error))
+        }
+    }
 }
 
 /// Which ring a TRB is queued on.

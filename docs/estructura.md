@@ -120,7 +120,9 @@ No hay carpeta `tests/`: los tests de host viven dentro de cada módulo.
 | `xhci/controller/tests.rs` | 474 | Tests host de layout, caps QEMU/scratchpads, descriptores, contextos, anillos, ciclo de eventos, polling con reportes HID y stall. | 11 tests. |
 | `xhci/hid.rs` | 311 | Tabla HID usage→evdev, diff de reportes boot de 8 B, bitmap `EV_KEY` y estado del teclado. | `BootKeyboard`, `ReportEdges`, `KeyEdge`, `diff_reports`, `usage_to_keycode`, `fill_key_bitmap`. |
 | `acpi.rs` | 1298 | RSDP, cabecera común, MADT, MCFG, FADT y tests base; declara los submódulos de descubrimiento y DMAR. | `Rsdp`, `TableHeader`, `Madt`/`MadtEntry`, `Mcfg`/`McfgEntry`, `Fadt`, `GenericAddress`, helpers de checksum/firma. |
-| `acpi/tables.rs` | 635 | Recorrido acotado de XSDT/RSDT e inventario FACP/DSDT/SSDT/DMAR sin intérprete AML. | `AcpiTables`, `TableRef`, `SsdtList`, `RootTableKind`, `MAX_ROOT_ENTRIES`, `MAX_SSDT`. |
+| `acpi/tables.rs` | 635 | Recorrido acotado de XSDT/RSDT e inventario FACP/DSDT/SSDT/DMAR. | `AcpiTables`, `TableRef`, `SsdtList`, `RootTableKind`, `MAX_ROOT_ENTRIES`, `MAX_SSDT`. |
+| `acpi/aml.rs` | ~1000 | Parser/namespace/evaluador AML mínimo (`\_S5`, `_CRS`, `_PRT`, `_DSM`). | `AmlMachine`, `AmlValue`, `AmlError`, `normalize_path`. |
+| `vtd.rs` | ~1700 | VT-d: root/context/SLPT, passthrough, fault records, QI/IOTLB. | `VtdInfo`, `IommuDomain`, `program_passthrough`, `FaultRecord`. |
 | `acpi/dmar.rs` | 509 | Parser DMAR (VT-d): cabecera, DRHD, RMRR, ATSR y device scopes. | `Dmar`, `DmarUnit`, `Drhd`, `Rmrr`, `Atsr`, `DeviceScope`, constantes `DMAR_*`/`SCOPE_*`. |
 | `acpi/dmar_tests.rs` | 319 | Tests host del parser DMAR con tablas sintéticas. | 10 tests de unidades, scopes, truncamiento, overflow y límites. |
 

@@ -27,6 +27,8 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+
 #[cfg(test)]
 extern crate std;
 
@@ -41,6 +43,7 @@ pub mod virtio_gpu;
 pub mod virtio_input;
 pub mod virtio_pci;
 pub mod virtio_pci_modern;
+pub mod vtd;
 pub mod xhci;
 
 pub use acpi::{

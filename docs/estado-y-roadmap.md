@@ -27,18 +27,33 @@ Detalle canónico: [tecnica/04-errores-tests-estado.md](tecnica/04-errores-tests
   AQA/ASQ/ACQ, doorbells, Identify Controller/Namespace, Create I/O CQ/SQ,
   PRP1/PRP2/PRP list, read/write/flush y errores tipados;
   transporte, PRP/SGL y MSI-X pendientes.
-- xHCI: TRB, cursores de anillo y constantes; contextos, slots, endpoints y
-  puertos pendientes.
-- ACPI: RSDP v1/v2, cabecera de tabla, MADT, MCFG y FADT con validación de
-  firma, longitud y checksum; RSDT/XSDT y AML pendientes.
+- e1000e (Intel 82574L): controlador completo por polling con BAR0 MMIO,
+  reset, MAC de RAL0/RAH0, `RFCTL.EXTEN` limpio, rings legacy de 16 B,
+  descriptores de 16 B, 16 buffers RX/TX, `transmit` asíncrono, `receive`/
+  `poll` con reciclado, `service` de TX/link, errores tipados y una región DMA
+  de 66 KiB. Sin IRQ/MSI-X, VLAN, offloads, EEPROM/PHY ni varias colas; el
+  adaptador `NetDevice`, el bus master PCI y el smoke QEMU viven en
+  `kernel/src/e1000e.rs`, `kernel/src/net.rs` y
+  `kernel-tests/qemu/e1000e-smoke.py`.
+- xHCI: TRB, cursores de anillo (`Ring`/`TrbRing`), controlador completo por
+  polling (reset, command/event rings, ERST, DCBAA y scratchpads, Enable
+  Slot/Address Device/Evaluate Context/Configure Endpoint, transferencias de
+  control, puerto root y teclado boot HID de 8 B). Sin MSI-X/IRQ, un solo
+  teclado, sin hubs/streams/isochronous.
+- ACPI: RSDP v1/v2, cabecera de tabla, recorrido acotado XSDT/RSDT,
+  inventario FACP/DSDT/SSDT (`AcpiTables`), MADT, MCFG, FADT y DMAR (VT-d) con
+  DRHD/RMRR/ATSR y device scopes, todo host-testeable. Sin intérprete AML y sin
+  programación del IOMMU (context tables, translation, fault handling): el
+  descubrimiento DMAR es el insumo para esa fase F5.
 - El controlador NVMe ya usa MMIO y DMA reales a través de `MmioAccess` y
   `NvmeDma`; el kernel aporta `MmioRegion`/`DmaBuffer`. Siguen pendientes
   MSI-X, IOMMU, SGL y varios namespaces.
-- La suite de host suma 143 tests: 47 previos, 27 del bloque F4.1
-  PCI/virtio-pci moderno, 46 de virtio-gpu 2D, 13 de virtio-input y 10 del
-  controlador NVMe.
-  `src/acpi.rs` (1184 líneas) queda pendiente de dividir según
-  `estructura.md`.
+- La suite de host suma 199 tests: 181 previos (incluye ACPI XSDT/RSDT,
+  FADT/DSDT, DMAR con DRHD/RMRR/ATSR y los bloques xHCI/e1000e integrados), 17
+  del controlador e1000e (reset, MAC, rings, ownership, wrap y errores) y el
+  test extra de xHCI (scratchpads/contextos y SET_PROTOCOL boot).
+  `src/acpi.rs` (1298 líneas) sigue pendiente de dividir según `estructura.md`;
+  las responsabilidades nuevas viven en `acpi/tables.rs` y `acpi/dmar.rs`.
 
 ## Próximos pasos
 
@@ -57,7 +72,16 @@ Detalle canónico: [tecnica/04-errores-tests-estado.md](tecnica/04-errores-tests
    `/dev/input/event0` y añadir `read`/`poll`/`EVIOCGNAME`/`EVIOCGBIT`.
 5. NVMe: MSI-X/interrupciones, IOMMU, SGL, más namespaces y flush de cola
    múltiple; el camino de polling ya está integrado.
-6. Completar xHCI: contextos, slots, endpoints, event ring y puertos.
-7. RSDT/XSDT y ACPICA o intérprete AML mínimo.
-8. DMA coherente/streaming con IOMMU opcional y validación de descriptores.
-9. Tests de fuzz para descriptores/rings y pruebas QEMU de virtio/NVMe/xHCI.
+6. e1000e integrado en `kernel` (F5): enumeración `8086:10d3`, memory +
+   bus master, BAR0, 17 frames DMA, `NetDevice` y smoke
+   `-device e1000e,netdev=n0`; virtio-net sigue teniendo prioridad.
+7. Ampliar xHCI: MSI-X/IRQ, hubs, varios dispositivos y hot-plug; hoy el
+   controlador cubre un teclado boot en un puerto root.
+8. Integrar `AcpiTables`/`Dmar` en `kernel/src/init.rs` (log
+   `kernel: iommu dmar units=N`) y añadir `-device intel-iommu` al smoke QEMU.
+9. F5/hardware: mapear DRHD, context tables, second-level translation, fault
+   queues e invalidación IOTLB; después, DMA coherente/streaming opcional.
+10. ACPICA o intérprete AML mínimo, si se necesita; extraerlo a
+    `libs/acpi-aml/` en lugar de meterlo en este crate.
+11. Tests de fuzz para descriptores/rings y pruebas QEMU de virtio/NVMe/e1000e/
+    xHCI.

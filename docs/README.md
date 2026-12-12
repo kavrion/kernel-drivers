@@ -1,10 +1,11 @@
 # kernel-drivers — documentación
 
-Esta carpeta documenta `kernel-drivers`, el crate de contratos y esqueletos de
-drivers de hardware del kernel: modelo de bus/dispositivo/driver, PCI/PCIe,
-virtio, virtio-gpu, virtio-input, NVMe, xHCI y ACPI. El portal no repite el diseño de los documentos
-técnicos ni el árbol de `estructura.md`; ayuda a localizar el contrato, el
-módulo y la prueba que corresponden a cada cambio.
+Esta carpeta documenta `kernel-drivers`, el crate de contratos y drivers de
+hardware del kernel: modelo de bus/dispositivo/driver, PCI/PCIe, virtio,
+virtio-gpu, virtio-input, NVMe, e1000e (Intel 82574L), xHCI y ACPI. El portal
+no repite el diseño de los documentos técnicos ni el árbol de
+`estructura.md`; ayuda a localizar el contrato, el módulo y la prueba que
+corresponden a cada cambio.
 
 ## Qué es esta carpeta y cómo usarla
 
@@ -14,7 +15,7 @@ módulo y la prueba que corresponden a cada cambio.
 |---|---|---|
 | Portal | `README.md` (este archivo) | Navegación, mapa por tareas y estado resumido. |
 | Índice | [`tecnica.md`](tecnica.md) | Tabla de dominios y criterio para elegir cada uno. |
-| Detalle | [`tecnica/01-modelo-y-pci.md`](tecnica/01-modelo-y-pci.md), [`02-virtio.md`](tecnica/02-virtio.md), [`03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md), [`04-errores-tests-estado.md`](tecnica/04-errores-tests-estado.md), [`05-virtio-gpu.md`](tecnica/05-virtio-gpu.md) | Contratos, layouts ABI, comportamiento y límites por dominio. |
+| Detalle | [`tecnica/01-modelo-y-pci.md`](tecnica/01-modelo-y-pci.md), [`02-virtio.md`](tecnica/02-virtio.md), [`03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md), [`04-errores-tests-estado.md`](tecnica/04-errores-tests-estado.md), [`05-virtio-gpu.md`](tecnica/05-virtio-gpu.md), [`06-e1000e.md`](tecnica/06-e1000e.md) | Contratos, layouts ABI, comportamiento y límites por dominio. |
 | Estructura | [`estructura.md`](estructura.md) | Organización de `src/`, mapa de módulos y límites de dependencia. |
 
 Rutas de lectura recomendadas:
@@ -39,6 +40,7 @@ externos.
 | [`interfaz/driver-y-pci.md`](interfaz/driver-y-pci.md) | API de `driver` y `pci` | Identidad, recursos, BDF, BARs, config space y capabilities | Para consultar la API exportada | `driver`, `pci` |
 | [`interfaz/virtio.md`](interfaz/virtio.md) | API de virtio | virtio, virtio-input, transportes PCI legacy/moderno y virtio-gpu | Para consultar la API de virtio | `virtio`, `virtio_input`, `virtio_pci`, `virtio_pci_modern`, `virtio_gpu` |
 | [`interfaz/nvme-xhci-acpi.md`](interfaz/nvme-xhci-acpi.md) | API de NVMe, xHCI y ACPI | Comandos/colas, TRB y parsers ACPI | Para consultar la API de esos módulos | `nvme`, `xhci`, `acpi` |
+| [`interfaz/e1000e.md`](interfaz/e1000e.md) | API de e1000e | NIC 82574L, adaptador `NetDevice` integrado, selección frente a virtio-net y smoke | Para revisar la integración del NIC en `kernel` | `e1000e` |
 | [`estado-y-roadmap.md`](estado-y-roadmap.md) | Estado y deuda | Estado por subsistema, tests y próximos pasos | Para revisar cobertura y deuda | Estado, Próximos pasos |
 | [`build-y-testing.md`](build-y-testing.md) | Verificación | Comandos de test, check y clippy | Antes de validar un cambio | Cómo probar |
 | [`tecnica.md`](tecnica.md) | Índice técnico | Tabla de dominios y regla de lectura | Para elegir el documento de detalle | Documentos, Regla de lectura |
@@ -47,6 +49,7 @@ externos.
 | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) | NVMe, xHCI y ACPI | Comandos/colas NVMe, TRB/anillo xHCI y parsers ACPI | Antes de ampliar un protocolo de hardware | NVMe, xHCI, ACPI |
 | [`tecnica/04-errores-tests-estado.md`](tecnica/04-errores-tests-estado.md) | Calidad y estado | Errores, estilo, tests host, comandos y próximos pasos | Para validar un cambio o revisar deuda | Errores, Tests, Estado |
 | [`tecnica/05-virtio-gpu.md`](tecnica/05-virtio-gpu.md) | Virtio-gpu 2D | Protocolo de control, codec, recursos, driver de polling, mock, límites e integración | Para implementar o revisar el driver 2D y su wiring | Protocolo, Codec, Recursos, Driver, Integración |
+| [`tecnica/06-e1000e.md`](tecnica/06-e1000e.md) | Intel 82574L | Registros, reset, MAC, rings legacy, layout DMA, ownership, errores, límites e integración | Para implementar o revisar el NIC y su adaptador `NetDevice` | API, Layout DMA, Descriptores, Init, TX/RX, Límites |
 | [`estructura.md`](estructura.md) | Organización del crate | Árbol de `src/`, responsabilidad por archivo, mapa de módulos, dónde añadir código, tests y límites | Antes de añadir un módulo, constante o test | §2 Responsabilidad por archivo, §3 Mapa de módulos, §4 Dónde añadir código, §6 Qué no debe entrar, §7 Límites |
 | `README.md` | Portal de navegación | Inventario, tareas, módulos, contratos, tests y deuda | Para orientarse rápido | Este documento |
 
@@ -76,9 +79,13 @@ Referencias primarias fuera de `docs/`:
 | Implementar o revisar virtio-gpu 2D | [`tecnica/05-virtio-gpu.md`](tecnica/05-virtio-gpu.md) | `../src/virtio_gpu/` (`VirtioGpu2D`, `GpuCommand`, `ResourceTable`, `MockGpu`) | `virtio_gpu::tests`; `cargo test -p kernel-drivers --offline` |
 | Implementar o revisar virtio-input | [`tecnica/02-virtio.md`](tecnica/02-virtio.md) §virtio-input | `../src/virtio_input.rs` + `../src/virtio_input/` (`VirtioInput`, `VirtioInputEvent`, `EventQueue`, `EventSink`, `ConfigReader`, `MockInput`) | `virtio_input::tests`; `cargo test -p kernel-drivers --offline` |
 | Añadir un comando NVMe | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §NVMe | `../src/nvme.rs` (`NvmeCommand`, opcodes, colas), `../src/nvme/controller.rs` (`NvmeController`) | `nvme::controller::tests`; `nvme-smoke.py` en `kernel-tests` |
-| Implementar un anillo xHCI | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §xHCI | `../src/xhci.rs` (`Trb`, `Ring`, `TrbSlot`) | `xhci::tests`; sin smoke QEMU |
+| Implementar o revisar e1000e | [`tecnica/06-e1000e.md`](tecnica/06-e1000e.md), [`interfaz/e1000e.md`](interfaz/e1000e.md) | `../src/e1000e/` (`E1000e`, `Dma`, `RxDescriptor`, `TxDescriptor`) | `e1000e::device::tests` (17); smoke `qemu/e1000e-smoke.py` |
+| Ampliar el controlador xHCI | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §xHCI | `../src/xhci/controller.rs` (`XhciController`, `TrbRing`, contextos) y `../src/xhci/hid.rs` | `xhci::controller::tests`, `xhci::hid::tests`; `xhci-input-smoke.py` en `kernel-tests` |
 | Parsear MADT, MCFG o FADT | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §ACPI | `../src/acpi.rs` (`Madt`, `Mcfg`, `Fadt`) | `acpi::tests`; `boot-smoke.sh` de forma indirecta |
-| Añadir una tabla ACPI | `estructura.md` §4 y §7 | `../src/acpi.rs`; dividir en `acpi/` antes de añadir responsabilidades | `acpi::tests` |
+| Descubrir XSDT/RSDT, DSDT o SSDT | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §ACPI | `../src/acpi/tables.rs` (`AcpiTables`, `TableRef`, `SsdtList`) con un closure lector | `acpi::tables::tests` |
+| Parsear DMAR (VT-d) | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §DMAR | `../src/acpi/dmar.rs` (`Dmar`, `Drhd`, `Rmrr`, `Atsr`) | `acpi::dmar::tests` |
+| Integrar el descubrimiento en `kernel` | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §Plan de integración | `kernel/src/init.rs` (fuera de este repo): `AcpiTables::parse` y log `kernel: iommu dmar units=N` | Smoke QEMU con `-device intel-iommu` |
+| Añadir una tabla ACPI | `estructura.md` §4 y §7 | `../src/acpi/<tabla>.rs` y registro por firma en `acpi/tables.rs`; no ampliar `acpi.rs` | Tests del submódulo |
 | Escribir tests con puertos simulados | `estructura.md` §4 «Nuevos tests» | `../src/virtio_pci.rs` (`MockPortIo`) | `cargo test -p kernel-drivers --offline` |
 
 ## Mapa de módulos
@@ -89,15 +96,16 @@ Referencias primarias fuera de `docs/`:
 | `pci` | [`pci.rs`](../src/pci.rs), [`pci/`](../src/pci/) | Direcciones BDF, clases, BARs, contrato de config space, transporte legacy, walker de capabilities y BARs de 64 bits | `PciAddress`, `PciClass`, `Bar`, `PciConfig`, `LegacyPciConfig`, `read_bar`/`read_bars`, `CapabilityWalker`, `find_capability` | 19 |
 | `virtio` | [`virtio.rs`](../src/virtio.rs) | Geometría split-ring, validación de colas, contrato de dispositivo y protocolos virtio-blk/virtio-net/virtio-9p | `VirtqDesc`, `AvailRing`, `UsedRing`, `UsedElem`, `QueueLayout`, `VirtioQueue`, `VirtioDevice`, `virtio::blk`, `virtio::net`, `virtio::ninep` | 5 |
 | `virtio_pci` | [`virtio_pci.rs`](../src/virtio_pci.rs) | Transporte virtio PCI legacy sobre un backend `PortIo` | `LegacyVirtioPci<P>`, módulo `legacy` con offsets de registro | 6 |
-| `virtio_pci_modern` | [`virtio_pci_modern.rs`](../src/virtio_pci_modern.rs), [`virtio_pci_modern/`](../src/virtio_pci_modern/) | Transporte virtio PCI moderno: capabilities, features de 64 bits, colas split, notify/ISR y device config | `ModernVirtioPci<M = MmioRegion>`, `SplitQueue`, `VirtioPciCapability`, `VirtioPciCaps`, `common`, `cap_type` | 14 |
+| `virtio_pci_modern` | [`virtio_pci_modern.rs`](../src/virtio_pci_modern.rs), [`virtio_pci_modern/`](../src/virtio_pci_modern/) | Transporte virtio PCI moderno: capabilities, features de 64 bits, colas split, notify/ISR y device config | `ModernVirtioPci<M = MmioRegion>`, `SplitQueue`, `VirtioPciCapability`, `VirtioPciCaps`, `common`, `cap_type` | 15 |
 | `virtio_gpu` | [`virtio_gpu/`](../src/virtio_gpu/) | Protocolo de control virtio-gpu 2D, codec, bookkeeping, driver de polling y mock | `VirtioGpu2D`, `GpuQueue`, `GpuCommand`, `GpuResponse`, `GpuError`, `ResourceTable`, `MockGpu`, `Rect`, `ResourceSpec` | 46 |
 | `virtio_input` | [`virtio_input.rs`](../src/virtio_input.rs), [`virtio_input/`](../src/virtio_input/) | Protocolo virtio-input, codec LE, selectores de config, features, polling, sink y mock | `VirtioInput`, `VirtioInputEvent`, `VirtioInputError`, `ConfigReader`, `EventQueue`, `EventSink`, `PollReport`, `MockInput`, `MockSink` | 13 |
-| `nvme` | [`nvme.rs`](../src/nvme.rs), [`nvme/`](../src/nvme/) | ABI de comando/completion, colas, Identify y controlador de polling con PRP y read/write/flush | `NvmeCommand`, `Completion`, `NvmeController`, `NvmeDma`, `NvmeInfo`, `NvmeError`, `IdentifyController` | 14 |
-| `xhci` | [`xhci.rs`](../src/xhci.rs) | TRB de 16 bytes, constantes y cursor de anillo | `Trb`, `TrbSlot`, `Ring`, `trb_type`, `completion_code` | 2 |
-| `acpi` | [`acpi.rs`](../src/acpi.rs) | Descubrimiento ACPI y tablas estáticas de F0.1 | `Rsdp`, `TableHeader`, `Madt`/`MadtEntry`, `Mcfg`/`McfgEntry`, `Fadt`, `GenericAddress`, helpers de checksum/firma | 14 |
+| `nvme` | [`nvme.rs`](../src/nvme.rs), [`nvme/`](../src/nvme/) | ABI de comando/completion, colas, Identify y controlador de polling con PRP y read/write/flush | `NvmeCommand`, `Completion`, `NvmeController`, `NvmeDma`, `NvmeInfo`, `NvmeError`, `IdentifyController` | 13 |
+| `e1000e` | [`e1000e/`](../src/e1000e/) | NIC Intel 82574L por polling: reset, MAC, rings legacy, DMA, TX/RX y errores tipados | `E1000e`, `Dma`, `E1000eError`, `InitOptions`, `ServiceReport`, `RxDescriptor`, `TxDescriptor`, `pci_ids` | 17 |
+| `xhci` | [`xhci.rs`](../src/xhci.rs), [`xhci/`](../src/xhci/) | TRB, constantes, cursores de anillo, controlador por polling (reset, rings, contextos, puertos) y decodificador HID boot | `Trb`, `TrbSlot`, `Ring`, `TrbRing`, `trb_type`, `completion_code`, `XhciController`, `XhciError`, `XhciLayout`, `KeyboardInfo`, `BootKeyboard` | 22 |
+| `acpi` | [`acpi.rs`](../src/acpi.rs), [`acpi/tables.rs`](../src/acpi/tables.rs), [`acpi/dmar.rs`](../src/acpi/dmar.rs) | Descubrimiento XSDT/RSDT con FACP/DSDT/SSDT, parser DMAR (DRHD/RMRR/ATSR) y tablas estáticas (MADT/MCFG/FADT) | `AcpiTables`, `TableRef`, `SsdtList`, `Dmar`, `DmarUnit`, `Drhd`, `Rmrr`, `Atsr`, `DeviceScope`, `Rsdp`, `TableHeader`, `Madt`, `Mcfg`, `Fadt` | 33 |
 | `rtc` | [`rtc.rs`](../src/rtc.rs) | Reloj CMOS y conversión a tiempo Unix | `CmosRtc`, `RtcDateTime`, `RtcError`, `RtcRegisters` | 8 |
 
-Total actual: **143 tests de host** (verificado con `cargo test -p kernel-drivers --offline`).
+Total actual: **199 tests de host** (verificado con `cargo test -p kernel-drivers --offline`).
 
 ## Contratos con el kernel y reglas de dependencia
 
@@ -148,7 +156,10 @@ Contratos que no deben romperse:
 - `Trb` mide 16 bytes; `Ring` es un cursor acotado sobre una región DMA, sin
   almacenar los TRB.
 - Los parsers ACPI validan firma, longitud y checksum; ninguna longitud del
-  firmware se usa sin comprobar límites.
+  firmware se usa sin comprobar límites. `AcpiTables` acota el root a 128
+  entradas y 1 MiB por tabla; `Dmar` valida cada DRHD/RMRR/ATSR, sus device
+  scopes y un máximo de 64 estructuras. Un DMAR corrupto se reporta, no se
+  ignora.
 
 Integración con `kernel`:
 
@@ -158,13 +169,16 @@ Integración con `kernel`:
   `kernel`, no en este crate. `virtio::net` y `virtio::ninep` aportan solo las
   constantes y layouts que usan esos drivers.
 - `kernel` usa los parsers ACPI durante el arranque para RSDP, MADT, MCFG y
-  FADT.
+  FADT. La integración pendiente sustituirá el recorrido manual del root por
+  `AcpiTables::parse` y emitirá `kernel: iommu dmar units=N` cuando el smoke
+  arranque con `-device intel-iommu`.
 - El glue de virtio-input (split-ring, DMA, `EventSink` sobre
   `kernel_gfx::input::EventQueue`, `/dev/input/event0`, `read`/`poll`/
   `EVIOCGNAME`/`EVIOCGBIT`) pertenece a `kernel`; aquí solo viven el protocolo,
   la máquina de estados y el mock.
-- En esta crate no hay ningún driver funcional: solo contratos, transporte
-  legacy y esqueletos.
+- Los controladores NVMe y e1000e sí tienen lógica funcional en esta crate,
+  pero su cableado (DMA real, enumeración PCI, composición y `NetDevice`) vive
+  en `kernel`; xHCI y ACPI siguen en contratos/parsers.
 
 Reglas de dependencia:
 
@@ -190,8 +204,10 @@ virtio-blk, constantes de virtio-net y virtio-9p, protocolo/codec/bookkeeping
 de virtio-gpu 2D con su driver de polling y mock, virtio-input (evento LE,
 truncamiento, config `ID_NAME`/`EV_BITS`/devids/absinfo, features, lotes SYN,
 filtrado de repeat, drops del sink, IDs QEMU y estado), transporte virtio PCI
-con `MockPortIo`, ABI y colas NVMe, TRB y anillo xHCI, RSDP/MADT/MCFG/FADT y
-modelo de dispositivo.
+con `MockPortIo`, ABI y colas NVMe, **e1000e** (reset, MAC, layout DMA,
+ownership TX, wrap TX/RX, cola llena, errores y desbordes con MMIO/DMA
+simulados), TRB y anillo xHCI, RSDP/MADT/MCFG/FADT, descubrimiento XSDT/RSDT
+con FACP/DSDT/SSDT, DMAR (DRHD/RMRR/ATSR) y modelo de dispositivo.
 
 Smokes relevantes, desde la raíz del workspace:
 
@@ -243,14 +259,22 @@ Límites actuales:
   Identify Controller/Namespace, PRP1/PRP2/PRP list simple, read/write/flush y
   un namespace de 512 bytes. Sin MSI-X, IOMMU, SGL, varios namespaces ni
   liberación de DMA.
+- e1000e: 82574L por polling con BAR0 MMIO, MAC de RAL0/RAH0, rings legacy de
+  16 B, 16 descriptores por anillo, 15 TX en vuelo, MTU 1500 y una región DMA
+  de 66 KiB. Sin IRQ/MSI-X, VLAN, offloads, EEPROM/PHY, jumbo, SGL ni varias
+  colas; el adaptador `NetDevice`, la enumeración PCI y el bus master viven
+  en `kernel` (`src/e1000e.rs`, `src/net.rs`).
 - xHCI: solo TRB, constantes y cursor de anillo; sin contextos, slots,
   endpoints, event ring ni puertos.
-- ACPI: solo RSDP, cabecera, MADT, MCFG y FADT; sin recorrido RSDT/XSDT ni
-  intérprete AML.
+- ACPI: RSDP, cabecera, recorrido XSDT/RSDT con inventario FACP/DSDT/SSDT,
+  DMAR (DRHD/RMRR/ATSR), MADT, MCFG y FADT; sin intérprete AML. El
+  descubrimiento está listo, pero `kernel/src/init.rs` todavía no lo consume.
+- DMAR describe el IOMMU, pero no se programa: sin context tables,
+  second-level translation, fault queues ni IOTLB. Es el siguiente bloque F5.
 - No hay DMA/IOMMU real ni validación de descriptores de hardware.
-- `src/acpi.rs` tiene 1184 líneas y supera el límite duro de 800; debe dividirse
-  en `acpi/` (`rsdp`, `header`, `madt`, `mcfg`, `fadt`, `tests`) antes de añadir
-  nuevas tablas o responsabilidades.
+- `src/acpi.rs` tiene 1298 líneas y supera el límite duro de 800; debe dividirse
+  en `acpi/` (`rsdp`, `header`, `madt`, `mcfg`, `fadt`, `tests`). Las
+  responsabilidades nuevas ya están en `acpi/tables.rs` y `acpi/dmar.rs`.
 
 Deuda y próximos pasos coherentes con F3:
 
@@ -266,8 +290,11 @@ Deuda y próximos pasos coherentes con F3:
 5. NVMe: MSI-X/interrupciones, IOMMU, SGL, varios namespaces y varios comandos
    en vuelo; el camino de polling está integrado.
 6. xHCI real: contextos, slots, endpoints, event ring y puertos.
-7. RSDT/XSDT y un intérprete AML mínimo o extracción a `libs/acpi-aml/`.
-8. DMA coherente/streaming con IOMMU opcional y fuzzing de descriptores/rings.
+7. Integrar `AcpiTables`/`Dmar` en `kernel/src/init.rs` y añadir
+   `-device intel-iommu` al smoke QEMU; log `kernel: iommu dmar units=N`.
+8. F5/hardware: mapear DRHD, context tables, translation, fault queues e
+   invalidación IOTLB; después, DMA coherente/streaming y fuzzing.
+9. Un intérprete AML mínimo, si hace falta, extraído a `libs/acpi-aml/`.
 
 ## Documentos relacionados y mantenimiento
 
@@ -276,8 +303,9 @@ Deuda y próximos pasos coherentes con F3:
 - [`tecnica/01-modelo-y-pci.md`](tecnica/01-modelo-y-pci.md),
   [`tecnica/02-virtio.md`](tecnica/02-virtio.md),
   [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md),
-  [`tecnica/04-errores-tests-estado.md`](tecnica/04-errores-tests-estado.md) y
-  [`tecnica/05-virtio-gpu.md`](tecnica/05-virtio-gpu.md): contratos, layouts y
+  [`tecnica/04-errores-tests-estado.md`](tecnica/04-errores-tests-estado.md),
+  [`tecnica/05-virtio-gpu.md`](tecnica/05-virtio-gpu.md) y
+  [`tecnica/06-e1000e.md`](tecnica/06-e1000e.md): contratos, layouts y
   comportamiento.
 - [`estructura.md`](estructura.md): árbol, módulos y límites.
 - En el workspace, `repos/kernel-tests/qemu/README.md` documenta los smokes y

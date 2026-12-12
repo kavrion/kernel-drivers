@@ -21,7 +21,7 @@ Rutas de lectura recomendadas:
 
 | Perfil | Orden |
 |---|---|
-| Consumir un contrato desde `kernel` | `../README.md` → `tecnica/01-modelo-y-pci.md` a `tecnica/03-nvme-xhci-acpi.md` → el módulo de `../src/` |
+| Consumir un contrato desde `kernel` | [`interfaz/driver-y-pci.md`](interfaz/driver-y-pci.md) → `tecnica/01-modelo-y-pci.md` a `tecnica/03-nvme-xhci-acpi.md` → el módulo de `../src/` |
 | Añadir un driver o un transporte | `estructura.md` §4 → `tecnica/01-modelo-y-pci.md`/`tecnica/02-virtio.md` → tests del módulo |
 | Implementar PCI real | `tecnica/01-modelo-y-pci.md` §PCI/PCIe → `../src/pci.rs` y `../src/acpi.rs` |
 | Revisar deuda y límites | `tecnica/04-errores-tests-estado.md` → `estructura.md` §6-§7 |
@@ -34,7 +34,13 @@ externos.
 
 | Documento | Propósito | Contenido | Cuándo usarlo | Secciones clave |
 |---|---|---|---|---|
-| [`../README.md`](../README.md) | Resumen del crate | Propósito, capa, interfaz pública, estado, comandos y próximos pasos | Primera consulta o para ver la API exportada | Interfaz pública, Estado, Cómo probar |
+| [`../README.md`](../README.md) | Índice del repositorio | Enlaces a las páginas de `docs/` | Primera lectura | Enlaces |
+| [`proposito-capa-y-licencia.md`](proposito-capa-y-licencia.md) | Identidad del crate | Propósito, capa, dependencias, workspace y licencia | Primera lectura | Propósito, Capa, Dependencias |
+| [`interfaz/driver-y-pci.md`](interfaz/driver-y-pci.md) | API de `driver` y `pci` | Identidad, recursos, BDF, BARs, config space y capabilities | Para consultar la API exportada | `driver`, `pci` |
+| [`interfaz/virtio.md`](interfaz/virtio.md) | API de virtio | virtio, virtio-input, transportes PCI legacy/moderno y virtio-gpu | Para consultar la API de virtio | `virtio`, `virtio_input`, `virtio_pci`, `virtio_pci_modern`, `virtio_gpu` |
+| [`interfaz/nvme-xhci-acpi.md`](interfaz/nvme-xhci-acpi.md) | API de NVMe, xHCI y ACPI | Comandos/colas, TRB y parsers ACPI | Para consultar la API de esos módulos | `nvme`, `xhci`, `acpi` |
+| [`estado-y-roadmap.md`](estado-y-roadmap.md) | Estado y deuda | Estado por subsistema, tests y próximos pasos | Para revisar cobertura y deuda | Estado, Próximos pasos |
+| [`build-y-testing.md`](build-y-testing.md) | Verificación | Comandos de test, check y clippy | Antes de validar un cambio | Cómo probar |
 | [`tecnica.md`](tecnica.md) | Índice técnico | Tabla de dominios y regla de lectura | Para elegir el documento de detalle | Documentos, Regla de lectura |
 | [`tecnica/01-modelo-y-pci.md`](tecnica/01-modelo-y-pci.md) | Modelo y PCI | Modelo de dispositivo, recursos, `PortIo`, direcciones/clases/BARs y config space legacy | Antes de añadir un driver o tocar PCI | Modelo, Invariantes, PCI/PCIe |
 | [`tecnica/02-virtio.md`](tecnica/02-virtio.md) | Virtio | Split-ring, validación de colas, virtio-blk, virtio-net, virtio-9p y transporte PCI legacy | Antes de implementar o validar virtio | Layouts, Validación, virtio-blk, virtio-net, virtio-9p, Transporte |
@@ -69,7 +75,7 @@ Referencias primarias fuera de `docs/`:
 | Implementar una request virtio-blk | [`tecnica/02-virtio.md`](tecnica/02-virtio.md) §virtio-blk | `../src/virtio.rs` (`virtio::blk`, `VirtioBlkReqHeader`) | `virtio::tests`; `virtio-smoke.py` |
 | Implementar o revisar virtio-gpu 2D | [`tecnica/05-virtio-gpu.md`](tecnica/05-virtio-gpu.md) | `../src/virtio_gpu/` (`VirtioGpu2D`, `GpuCommand`, `ResourceTable`, `MockGpu`) | `virtio_gpu::tests`; `cargo test -p kernel-drivers --offline` |
 | Implementar o revisar virtio-input | [`tecnica/02-virtio.md`](tecnica/02-virtio.md) §virtio-input | `../src/virtio_input.rs` + `../src/virtio_input/` (`VirtioInput`, `VirtioInputEvent`, `EventQueue`, `EventSink`, `ConfigReader`, `MockInput`) | `virtio_input::tests`; `cargo test -p kernel-drivers --offline` |
-| Añadir un comando NVMe | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §NVMe | `../src/nvme.rs` (`NvmeCommand`, opcodes, colas) | `nvme::tests`; sin smoke QEMU |
+| Añadir un comando NVMe | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §NVMe | `../src/nvme.rs` (`NvmeCommand`, opcodes, colas), `../src/nvme/controller.rs` (`NvmeController`) | `nvme::controller::tests`; `nvme-smoke.py` en `kernel-tests` |
 | Implementar un anillo xHCI | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §xHCI | `../src/xhci.rs` (`Trb`, `Ring`, `TrbSlot`) | `xhci::tests`; sin smoke QEMU |
 | Parsear MADT, MCFG o FADT | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §ACPI | `../src/acpi.rs` (`Madt`, `Mcfg`, `Fadt`) | `acpi::tests`; `boot-smoke.sh` de forma indirecta |
 | Añadir una tabla ACPI | `estructura.md` §4 y §7 | `../src/acpi.rs`; dividir en `acpi/` antes de añadir responsabilidades | `acpi::tests` |
@@ -86,12 +92,12 @@ Referencias primarias fuera de `docs/`:
 | `virtio_pci_modern` | [`virtio_pci_modern.rs`](../src/virtio_pci_modern.rs), [`virtio_pci_modern/`](../src/virtio_pci_modern/) | Transporte virtio PCI moderno: capabilities, features de 64 bits, colas split, notify/ISR y device config | `ModernVirtioPci<M = MmioRegion>`, `SplitQueue`, `VirtioPciCapability`, `VirtioPciCaps`, `common`, `cap_type` | 14 |
 | `virtio_gpu` | [`virtio_gpu/`](../src/virtio_gpu/) | Protocolo de control virtio-gpu 2D, codec, bookkeeping, driver de polling y mock | `VirtioGpu2D`, `GpuQueue`, `GpuCommand`, `GpuResponse`, `GpuError`, `ResourceTable`, `MockGpu`, `Rect`, `ResourceSpec` | 46 |
 | `virtio_input` | [`virtio_input.rs`](../src/virtio_input.rs), [`virtio_input/`](../src/virtio_input/) | Protocolo virtio-input, codec LE, selectores de config, features, polling, sink y mock | `VirtioInput`, `VirtioInputEvent`, `VirtioInputError`, `ConfigReader`, `EventQueue`, `EventSink`, `PollReport`, `MockInput`, `MockSink` | 13 |
-| `nvme` | [`nvme.rs`](../src/nvme.rs) | ABI de comando/completion, esqueletos de colas e Identify Controller | `NvmeCommand`, `Completion`, `CompletionStatus`, `SubmissionQueue`, `CompletionQueue`, `IdentifyController` | 4 |
+| `nvme` | [`nvme.rs`](../src/nvme.rs), [`nvme/`](../src/nvme/) | ABI de comando/completion, colas, Identify y controlador de polling con PRP y read/write/flush | `NvmeCommand`, `Completion`, `NvmeController`, `NvmeDma`, `NvmeInfo`, `NvmeError`, `IdentifyController` | 14 |
 | `xhci` | [`xhci.rs`](../src/xhci.rs) | TRB de 16 bytes, constantes y cursor de anillo | `Trb`, `TrbSlot`, `Ring`, `trb_type`, `completion_code` | 2 |
 | `acpi` | [`acpi.rs`](../src/acpi.rs) | Descubrimiento ACPI y tablas estáticas de F0.1 | `Rsdp`, `TableHeader`, `Madt`/`MadtEntry`, `Mcfg`/`McfgEntry`, `Fadt`, `GenericAddress`, helpers de checksum/firma | 14 |
 | `rtc` | [`rtc.rs`](../src/rtc.rs) | Reloj CMOS y conversión a tiempo Unix | `CmosRtc`, `RtcDateTime`, `RtcError`, `RtcRegisters` | 8 |
 
-Total actual: **133 tests de host** (verificado con `cargo test -p kernel-drivers --offline`).
+Total actual: **143 tests de host** (verificado con `cargo test -p kernel-drivers --offline`).
 
 ## Contratos con el kernel y reglas de dependencia
 
@@ -201,13 +207,13 @@ bash repos/kernel-tests/qemu/matrix-smoke.sh
 | `virtio-smoke.py` | virtio-blk legacy de lectura y virtio-rng; exige capacidad, self-test del sector 0 y `kernel: virtio-rng ok` | Ejercita `LegacyVirtioPci` y las constantes de `virtio::blk` a través de los drivers de `kernel` |
 | `9p-smoke.py` | virtio-9p legacy y 9P2000.L RW en `/host` | Ejercita `LegacyVirtioPci` y las constantes de `virtio::ninep` a través del driver `kernel/src/virtio_9p.rs` |
 | `boot-smoke.sh` | Arranque UEFI, ACPI/APIC, timer y consola | Ejercita los parsers ACPI y la inicialización temprana |
-| `matrix-smoke.sh` | Matriz completa; `VIRTIO=1` y `NINEP=1` por defecto | Orquesta virtio, 9p y el resto de smokes |
+| `nvme-smoke.py` | Controlador NVMe real sobre QEMU: detecta BAR0/namespace, monta ext4 desde `/dev/nvme0n1`, lee, escribe, sincroniza y desmonta; el host valida con `debugfs` y `e2fsck -fn` | Ejercita `NvmeController`, `NvmeDma` y el adaptador de bloque de `kernel` |
+| `matrix-smoke.sh` | Matriz completa; `VIRTIO=1`, `NINEP=1` y `NVME=0` por defecto | Orquesta virtio, 9p, NVMe y el resto de smokes |
 
-No hay smoke QEMU de NVMe ni xHCI. virtio-net se prueba en `kernel-tests` con
-`net-smoke.py`/`tcp-smoke.py`, y virtio-9p con `9p-smoke.py`; ambos ejercitan
-las constantes de `virtio.rs` a través de los drivers de `kernel`. Los tests de
-host con `MockPortIo` verifican la secuencia exacta de accesos sin ejecutar
-`in`/`out` reales.
+virtio-net se prueba en `kernel-tests` con `net-smoke.py`/`tcp-smoke.py`,
+virtio-9p con `9p-smoke.py` y NVMe con `nvme-smoke.py` (activable con
+`NVME=1`). Los tests de host con `MockPortIo` y con MMIO/DMA simulados
+verifican la secuencia exacta de accesos sin ejecutar `in`/`out` reales.
 
 ## Límites, deuda y próximos pasos
 
@@ -233,8 +239,10 @@ Límites actuales:
   cola 1/LEDs, timer de repeat ni capa evdev de ioctls. El split-ring, DMA,
   `EventSink` sobre `kernel_gfx::input::EventQueue`, `/dev/input/event0` y
   `read`/`poll`/`EVIOCGNAME`/`EVIOCGBIT` se conectan desde `kernel`.
-- NVMe: solo ABI y esqueletos de colas; sin doorbells, PRP/SGL, admin queue,
-  namespaces ni MSI-X.
+- NVMe: controlador funcional por polling con BAR0 MMIO, admin/I/O queues,
+  Identify Controller/Namespace, PRP1/PRP2/PRP list simple, read/write/flush y
+  un namespace de 512 bytes. Sin MSI-X, IOMMU, SGL, varios namespaces ni
+  liberación de DMA.
 - xHCI: solo TRB, constantes y cursor de anillo; sin contextos, slots,
   endpoints, event ring ni puertos.
 - ACPI: solo RSDP, cabecera, MADT, MCFG y FADT; sin recorrido RSDT/XSDT ni
@@ -255,14 +263,15 @@ Deuda y próximos pasos coherentes con F3:
    layouts; el driver real (colas, DMA, polling) no vive en este crate.
 4. Virtio-fs para el camino de filesystem de host; `virtio::ninep` ya tiene
    constantes y el driver legacy real vive en `kernel/src/virtio_9p.rs`.
-5. NVMe real: PRP/SGL, doorbells, admin queue e Identify Namespace.
+5. NVMe: MSI-X/interrupciones, IOMMU, SGL, varios namespaces y varios comandos
+   en vuelo; el camino de polling está integrado.
 6. xHCI real: contextos, slots, endpoints, event ring y puertos.
 7. RSDT/XSDT y un intérprete AML mínimo o extracción a `libs/acpi-aml/`.
 8. DMA coherente/streaming con IOMMU opcional y fuzzing de descriptores/rings.
 
 ## Documentos relacionados y mantenimiento
 
-- [`../README.md`](../README.md): resumen, API y comandos.
+- [`../README.md`](../README.md): índice del repositorio y enlaces a `docs/`.
 - [`tecnica.md`](tecnica.md): índice de los dominios técnicos.
 - [`tecnica/01-modelo-y-pci.md`](tecnica/01-modelo-y-pci.md),
   [`tecnica/02-virtio.md`](tecnica/02-virtio.md),

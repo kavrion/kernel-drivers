@@ -1,10 +1,20 @@
-//! NVMe command, completion and queue skeletons.
+//! NVMe command, completion and queue ABI plus the polling controller driver.
 //!
-//! This module defines the controller/admin and I/O queue ABI structures.
-//! Transport programming (doorbells, PRP lists, MSI-X) belongs to the
-//! controller driver built on top of these types.
+//! This module defines the controller/admin and I/O queue ABI structures and
+//! the controller built on top of them. [`controller::NvmeController`] owns
+//! BAR0 access through `MmioAccess`, the admin/I/O queues, Identify, PRP lists
+//! and synchronous read/write/flush commands. MSI-X and interrupts are still
+//! out of scope: completions are polled with a bounded budget.
 
 use core::fmt;
+
+mod controller;
+
+pub use controller::{
+    ADMIN_QUEUE_DEPTH, DATA_PAGES, IO_QUEUE_DEPTH, IO_QUEUE_ID, LOGICAL_BLOCK_SIZE, MAX_IO_BYTES,
+    MAX_POLL_ITERATIONS, NAMESPACE_ID, NvmeController, NvmeDma, NvmeError, NvmeInfo,
+    decode_completion, encode_command, encode_completion,
+};
 
 use kernel_core::mem::{PAGE_SIZE, PhysAddr};
 use kernel_core::{KernelError, KernelResult};

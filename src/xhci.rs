@@ -1,12 +1,26 @@
-//! xHCI transfer request blocks and ring metadata.
+//! xHCI transfer request blocks, ring metadata and the polling controller.
 //!
-//! The controller owns command, event and transfer rings. This module models
-//! the 16-byte TRB ABI, the TRB type/completion constants and a bounded ring
-//! cursor used by the driver; MMIO doorbells and context structures belong to
-//! the controller implementation.
+//! This module models the 16-byte TRB ABI, the TRB type/completion constants,
+//! a software producer/consumer cursor used by host tests ([`Ring`]) and the
+//! hardware ring cursor used by the controller ([`TrbRing`]). The controller
+//! itself lives in [`controller`]: PCI BAR0 register access, command/event
+//! rings, contexts, ports, control transfers and the boot-keyboard interrupt
+//! endpoint. [`hid`] holds the boot-report decoder and HID-to-evdev map.
+//!
+//! Limits: polling only (no MSI-X/IRQ), root-port devices only, one boot
+//! keyboard, no streams/isochronous transfers and no hot-unplug handling beyond
+//! stopping event delivery.
 
 use kernel_core::mem::PhysAddr;
 use kernel_core::{KernelError, KernelResult};
+
+pub mod controller;
+pub mod hid;
+
+pub use controller::{
+    HostEventSink, KEY_BITS_BYTES, KeyboardInfo, MAX_POLL_ITERATIONS, XhciController, XhciDma,
+    XhciError, XhciLayout, XhciPollReport, fill_key_bitmap, probe_layout,
+};
 
 /// TRB size in bytes.
 pub const TRB_SIZE: usize = 16;
@@ -271,6 +285,100 @@ fn advance(index: u16, entries: u16) -> u16 {
     if index + 1 >= entries { 0 } else { index + 1 }
 }
 
+/// Hardware ring cursor over one contiguous DMA segment.
+///
+/// Unlike [`Ring`], which models a software producer/consumer pair with a
+/// pending count, `TrbRing` only tracks the position and cycle state that the
+/// xHCI cycle-bit protocol needs. The controller writes command/normal TRBs
+/// and the host controller consumes them; for the event ring the roles are
+/// reversed and the controller consumes the TRBs the HC wrote.
+///
+/// The segment is a contiguous array of `entries` TRBs. Ring wrap toggles the
+/// cycle bit, matching xHCI section 4.9.1. Rings with a Link TRB reserve the
+/// last entry for it; [`Self::advance`] still reports that slot so callers can
+/// (re)write the link with the current cycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrbRing {
+    base: PhysAddr,
+    entries: u16,
+    index: u16,
+    cycle: bool,
+}
+
+impl TrbRing {
+    /// Build a cursor for `entries` TRBs starting at `base`.
+    ///
+    /// The base must be 16-byte aligned and the byte range must not overflow.
+    pub fn new(base: PhysAddr, entries: u16) -> KernelResult<Self> {
+        if entries == 0 || base.get() == 0 || !(base.get() as usize).is_multiple_of(TRB_SIZE) {
+            return Err(KernelError::InvalidArgument);
+        }
+        let bytes = u64::from(entries) * TRB_SIZE as u64;
+        if base.get().checked_add(bytes).is_none() {
+            return Err(KernelError::InvalidArgument);
+        }
+        Ok(Self {
+            base,
+            entries,
+            index: 0,
+            cycle: true,
+        })
+    }
+
+    pub const fn base(&self) -> PhysAddr {
+        self.base
+    }
+
+    pub const fn entries(&self) -> u16 {
+        self.entries
+    }
+
+    pub const fn index(&self) -> u16 {
+        self.index
+    }
+
+    pub const fn cycle(&self) -> bool {
+        self.cycle
+    }
+
+    /// Physical address of `index`, or `InvalidArgument` when out of range.
+    pub fn slot_address(&self, index: u16) -> KernelResult<PhysAddr> {
+        if index >= self.entries {
+            return Err(KernelError::InvalidArgument);
+        }
+        let offset = u64::from(index) * TRB_SIZE as u64;
+        self.base
+            .get()
+            .checked_add(offset)
+            .map(PhysAddr::new)
+            .ok_or(KernelError::InvalidArgument)
+    }
+
+    /// Address of the slot the cursor currently points at.
+    pub fn current_address(&self) -> KernelResult<PhysAddr> {
+        self.slot_address(self.index)
+    }
+
+    /// Address, index and cycle of the current slot, then advance.
+    pub fn advance(&mut self) -> KernelResult<TrbSlot> {
+        let slot = TrbSlot {
+            index: self.index,
+            address: self.slot_address(self.index)?,
+            cycle: self.cycle,
+        };
+        self.index = advance(self.index, self.entries);
+        if self.index == 0 {
+            self.cycle = !self.cycle;
+        }
+        Ok(slot)
+    }
+
+    pub fn reset(&mut self) {
+        self.index = 0;
+        self.cycle = true;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,5 +424,54 @@ mod tests {
         let wrapped = ring.enqueue_slot().unwrap();
         assert_eq!(wrapped.index, 0);
         assert!(!wrapped.cycle);
+    }
+
+    #[test]
+    fn trb_ring_wraps_cycle_without_pending_state() {
+        let mut ring = TrbRing::new(PhysAddr::new(0x8000), 4).unwrap();
+        assert_eq!(ring.index(), 0);
+        assert!(ring.cycle());
+
+        let first = ring.advance().unwrap();
+        assert_eq!(first.index, 0);
+        assert_eq!(first.address.get(), 0x8000);
+        assert!(first.cycle);
+
+        assert_eq!(ring.advance().unwrap().index, 1);
+        assert_eq!(ring.advance().unwrap().index, 2);
+        let last = ring.advance().unwrap();
+        assert_eq!(last.index, 3);
+        assert_eq!(last.address.get(), 0x8030);
+        assert!(last.cycle);
+
+        // Wrapping toggles the cycle bit and returns to the base slot.
+        assert_eq!(ring.index(), 0);
+        assert!(!ring.cycle());
+        assert_eq!(ring.advance().unwrap().index, 0);
+        assert!(!ring.advance().unwrap().cycle);
+
+        // The cursor can be reset for a fresh ring pass.
+        ring.reset();
+        assert_eq!(ring.index(), 0);
+        assert!(ring.cycle());
+        assert!(ring.current_address().is_ok());
+    }
+
+    #[test]
+    fn trb_ring_rejects_bad_geometry() {
+        assert_eq!(
+            TrbRing::new(PhysAddr::new(0), 4),
+            Err(KernelError::InvalidArgument)
+        );
+        assert_eq!(
+            TrbRing::new(PhysAddr::new(0x8001), 4),
+            Err(KernelError::InvalidArgument)
+        );
+        assert_eq!(
+            TrbRing::new(PhysAddr::new(0x8000), 0),
+            Err(KernelError::InvalidArgument)
+        );
+        let ring = TrbRing::new(PhysAddr::new(0x8000), 2).unwrap();
+        assert_eq!(ring.slot_address(2), Err(KernelError::InvalidArgument));
     }
 }

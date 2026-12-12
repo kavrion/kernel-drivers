@@ -17,8 +17,12 @@
 //!   polling device and mock event queue ([`virtio_input`]);
 //! - NVMe command/completion/queue ABI, Identify Controller and the polling
 //!   controller driver with PRP-based read/write/flush ([`nvme`]);
-//! - xHCI TRBs, ring cursors and type/completion constants ([`xhci`]);
-//! - RSDP/table-header parsing and ACPI checksum validation ([`acpi`]);
+//! - the polled Intel 82574L (`e1000e`) Ethernet controller with legacy
+//!   RX/TX descriptor rings ([`e1000e`]);
+//! - xHCI TRBs, software/hardware ring cursors, type/completion constants and
+//!   the polling controller with boot-keyboard HID decoding ([`xhci`]);
+//! - ACPI RSDP/table-header checks, XSDT/RSDT discovery of FACP/DSDT/SSDT,
+//!   and DMAR (VT-d) DRHD/RMRR/ATSR parsing ([`acpi`]);
 //! - the CMOS real-time clock and Unix-time conversion ([`rtc`]).
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -28,6 +32,7 @@ extern crate std;
 
 pub mod acpi;
 pub mod driver;
+pub mod e1000e;
 pub mod nvme;
 pub mod pci;
 pub mod rtc;
@@ -38,10 +43,17 @@ pub mod virtio_pci;
 pub mod virtio_pci_modern;
 pub mod xhci;
 
-pub use acpi::{Rsdp, TableHeader};
+pub use acpi::{
+    AcpiTables, Atsr, DMAR_SIGNATURE, DeviceScope, Dmar, DmarUnit, Drhd, Fadt, Rmrr, RootTableKind,
+    Rsdp, SsdtList, TableHeader, TableRef,
+};
 pub use driver::{
     Bus, Class, Device, DeviceId, DeviceResources, DmaRegion, Driver, IoRegion, MmioRegion, PortIo,
     X86PortIo,
+};
+pub use e1000e::{
+    Dma as E1000eDma, E1000e, E1000eError, E1000eStats, InitOptions as E1000eInitOptions,
+    ServiceReport as E1000eServiceReport,
 };
 pub use nvme::{
     Completion, CompletionQueue, CompletionStatus, IdentifyController, NvmeCommand, NvmeController,
@@ -66,5 +78,8 @@ pub use virtio_input::{
 };
 pub use virtio_pci::LegacyVirtioPci;
 pub use virtio_pci_modern::{ModernVirtioPci, SplitQueue, VirtioPciCapability, VirtioPciCaps};
-pub use xhci::{Ring, Trb, TrbSlot};
+pub use xhci::{
+    HostEventSink, KEY_BITS_BYTES, KeyboardInfo, Ring, Trb, TrbRing, TrbSlot, XhciController,
+    XhciDma, XhciError, XhciLayout, XhciPollReport, fill_key_bitmap, probe_layout,
+};
 pub use xhci::{completion_code, trb_type};

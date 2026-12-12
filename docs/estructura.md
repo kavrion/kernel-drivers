@@ -56,8 +56,24 @@ kernel-drivers/
     ├── nvme/
     │   ├── controller.rs
     │   └── controller/tests.rs
+    ├── e1000e/
+    │   ├── mod.rs
+    │   ├── device.rs
+    │   ├── device/tests.rs
+    │   ├── dma.rs
+    │   ├── error.rs
+    │   ├── regs.rs
+    │   └── rings.rs
     ├── xhci.rs
-    └── acpi.rs
+    ├── xhci/
+    │   ├── controller.rs
+    │   ├── controller/tests.rs
+    │   └── hid.rs
+    ├── acpi.rs
+    └── acpi/
+        ├── tables.rs
+        ├── dmar.rs
+        └── dmar_tests.rs
 ```
 
 No hay carpeta `tests/`: los tests de host viven dentro de cada módulo.
@@ -66,7 +82,7 @@ No hay carpeta `tests/`: los tests de host viven dentro de cada módulo.
 
 | Archivo | Líneas | Responsabilidad | API principal |
 |---|---:|---|---|
-| `lib.rs` | 44 | Declara módulos y re-exporta la API pública. No contiene lógica. | Re-exports de `Driver`, `PortIo`, PCI, virtio, NVMe, xHCI y ACPI. |
+| `lib.rs` | 81 | Declara módulos y re-exporta la API pública. No contiene lógica. | Re-exports de `Driver`, `PortIo`, PCI, virtio, NVMe, e1000e, xHCI y ACPI. |
 | `driver.rs` | 449 | Modelo de bus/dispositivo/driver, identidad, recursos acotados y eje de port I/O. | `Bus`, `Class`, `DeviceId`, `Device`, `DeviceResources`, `MmioRegion`, `IoRegion`, `DmaRegion`, `PortIo`, `X86PortIo`, `Driver`, `MAX_REGIONS`. |
 | `pci.rs` | 525 | Direcciones BDF, clases, BARs, contrato de config space y transporte legacy; re-exporta los helpers de `pci/`. | `PciAddress`, `PciClass`, `Bar`, `PciConfig`, `LegacyPciConfig`, `read_bar`/`read_bars`, `CapabilityWalker`, `find_capability`, `PciCapability`. |
 | `pci/capability.rs` | 403 | Walker acotado de la lista de capabilities PCI, detección de ciclos y offsets malformados. | `CapabilityWalker`, `PciCapability`, `find_capability`, `MAX_CAPABILITIES`, constantes `STATUS_*`/`CAP_*`. |
@@ -91,8 +107,22 @@ No hay carpeta `tests/`: los tests de host viven dentro de cada módulo.
 | `nvme.rs` | 539 | ABI de comando/completion, esqueletos de colas, Identify Controller y fachada del controlador. | `NvmeCommand`, `Completion`, `CompletionStatus`, `SubmissionQueue`, `CompletionQueue`, `IdentifyController`, módulos de opcodes/CNS/status, re-exports del controlador. |
 | `nvme/controller.rs` | 772 | Controlador NVMe por polling: reset, admin/I/O queues, Identify, PRP, read/write/flush y errores tipados. | `NvmeController`, `NvmeDma`, `NvmeInfo`, `NvmeError`, `MAX_IO_BYTES`, `DATA_PAGES`, `encode_command`, `decode_completion`. |
 | `nvme/controller/tests.rs` | 318 | Tests de host del controlador con MMIO y DMA simulados. | Codificación, PRP, comandos, doorbells, timeouts y mapeo de errores. |
-| `xhci.rs` | 320 | TRB de 16 bytes, constantes de tipo/completion y cursor de anillo. | `Trb`, `TrbSlot`, `Ring`, `trb_type`, `completion_code`. |
-| `acpi.rs` | 1184 | Descubrimiento ACPI y tablas estáticas de F0.1. | `Rsdp`, `TableHeader`, `Madt`/`MadtEntry`, `Mcfg`/`McfgEntry`, `Fadt`, `GenericAddress`, helpers de checksum/firma. |
+| `e1000e/mod.rs` | 72 | Fachada del NIC 82574L, IDs PCI, constantes de dominio y re-exports. | `E1000e`, `Dma`, `E1000eError`, `InitOptions`, `ServiceReport`, `pci_ids`, `regs`, descriptores. |
+| `e1000e/device.rs` | 588 | Reset, MAC, RCTL/TCTL, rings legacy de 16 B, buffers DMA, TX asíncrono, RX por polling y errores. | `E1000e<A, D>`, `E1000eStats`, `InitOptions`, `ServiceReport`, `DMA_BYTES`, `RX_RING_ENTRIES`, `TX_RING_ENTRIES`, `TX_QUEUE_CAPACITY`, `MTU`, `MAX_FRAME_BYTES`. |
+| `e1000e/device/tests.rs` | 763 | Tests host con MMIO/DMA simulados: reset, MAC, rings, ownership, wrap y errores. | 17 tests de layout, init, TX, RX, link, bits de STATUS y mapeo de errores. |
+| `e1000e/dma.rs` | 53 | Contrato DMA del NIC e implementación para `DmaBuffer`. | `Dma` (`phys`, `len`, `read`, `write`). |
+| `e1000e` (constantes) | — | Tamaños, límites y frames DMA. | `RX_RING_ENTRIES`, `TX_RING_ENTRIES`, `TX_QUEUE_CAPACITY`, `DMA_BYTES`, `DMA_FRAMES`, `MIN_BAR_BYTES`, `MTU`, `MAX_FRAME_BYTES`. |
+| `e1000e/error.rs` | 125 | Errores tipados y conversión a `KernelError`. | `E1000eError` (BAR/DMA, reset, link, ring, TX/RX). |
+| `e1000e/regs.rs` | 119 | Offsets y bits de los registros usados del 82574L. | `CTRL`, `STATUS`, `RCTL`, `TCTL`, `RFCTL`, bases y tails de ambos rings, `RAL0`/`RAH0`. |
+| `e1000e/rings.rs` | 216 | Descriptores legacy RX/TX de 16 B, codec LE y bits de estado/error. | `RxDescriptor`, `TxDescriptor`, `RX_DESC_SIZE`, `TX_DESC_SIZE`, `rx_status`, `rx_error`, `tx_cmd`, `tx_status`. |
+| `xhci.rs` | 477 | TRB de 16 bytes, constantes de tipo/completion y cursores de anillo software (`Ring`) y hardware (`TrbRing`); declara el controlador y el decodificador HID. | `Trb`, `TrbSlot`, `Ring`, `TrbRing`, `trb_type`, `completion_code`. |
+| `xhci/controller.rs` | 1684 | Controlador xHCI por polling: reset, rings, ERST, DCBAA/scratchpads, contextos, puertos, transferencias de control, enumeración del teclado boot y endpoint interrupt IN. | `XhciController`, `XhciLayout`, `XhciCaps`, `XhciDma`, `XhciError`, `KeyboardInfo`, `XhciPollReport`, `HostEventSink`, `probe_layout`, codecs de TRB y descriptores. |
+| `xhci/controller/tests.rs` | 474 | Tests host de layout, caps QEMU/scratchpads, descriptores, contextos, anillos, ciclo de eventos, polling con reportes HID y stall. | 11 tests. |
+| `xhci/hid.rs` | 311 | Tabla HID usage→evdev, diff de reportes boot de 8 B, bitmap `EV_KEY` y estado del teclado. | `BootKeyboard`, `ReportEdges`, `KeyEdge`, `diff_reports`, `usage_to_keycode`, `fill_key_bitmap`. |
+| `acpi.rs` | 1298 | RSDP, cabecera común, MADT, MCFG, FADT y tests base; declara los submódulos de descubrimiento y DMAR. | `Rsdp`, `TableHeader`, `Madt`/`MadtEntry`, `Mcfg`/`McfgEntry`, `Fadt`, `GenericAddress`, helpers de checksum/firma. |
+| `acpi/tables.rs` | 635 | Recorrido acotado de XSDT/RSDT e inventario FACP/DSDT/SSDT/DMAR sin intérprete AML. | `AcpiTables`, `TableRef`, `SsdtList`, `RootTableKind`, `MAX_ROOT_ENTRIES`, `MAX_SSDT`. |
+| `acpi/dmar.rs` | 509 | Parser DMAR (VT-d): cabecera, DRHD, RMRR, ATSR y device scopes. | `Dmar`, `DmarUnit`, `Drhd`, `Rmrr`, `Atsr`, `DeviceScope`, constantes `DMAR_*`/`SCOPE_*`. |
+| `acpi/dmar_tests.rs` | 319 | Tests host del parser DMAR con tablas sintéticas. | 10 tests de unidades, scopes, truncamiento, overflow y límites. |
 
 ## 3. Mapa de módulos
 
@@ -109,13 +139,21 @@ lib
 ├── virtio_input ─> kernel-core (errores); virtio::status/device_type
 ├── nvme ───────> kernel-core::mem (PhysAddr, PAGE_SIZE)
 ├── nvme::controller ─> kernel-core::mmio (MmioAccess), kernel-core::dma (DmaBuffer), nvme (ABI)
+├── e1000e ─────> kernel-core (errores), e1000e::{dma, regs, rings, error}
+├── e1000e::device ─> kernel-core::mmio (MmioAccess), kernel-core::dma (DmaBuffer), e1000e::Dma
 ├── xhci ───────> kernel-core::mem (PhysAddr)
-└── acpi ───────> kernel-core::mem (PhysAddr)
+├── xhci::controller ─> kernel-core::mmio (MmioAccess), kernel-core::dma (DmaBuffer), xhci (TRB/constantes)
+├── xhci::hid ──> ningún crate externo (tabla HID→evdev y diff de reportes)
+├── acpi ───────> kernel-core::mem (PhysAddr), kernel-core (errores)
+├── acpi::tables ─> acpi (Rsdp, TableHeader, Fadt), acpi::dmar
+└── acpi::dmar ───> acpi (TableHeader, helpers LE), kernel-core (errores)
 ```
 
-Los módulos de protocolo (`nvme`, `xhci`, `acpi`) no dependen entre sí ni de
-`virtio`. `virtio_pci` es la única pieza que depende de otro módulo de
-protocolo (`virtio`), además de `driver`. `lib.rs` solo declara y re-exporta.
+Los módulos de protocolo (`nvme`, `e1000e`, `xhci`, `acpi`) no dependen entre
+sí ni de `virtio`. `virtio_pci` es la única pieza que depende de otro módulo de
+protocolo (`virtio`), además de `driver`. `e1000e` no depende de `kernel-net`:
+el adaptador `NetDevice` se compone en `kernel`. `lib.rs` solo declara y
+re-exporta.
 Todos los módulos usan `kernel-core` para `KernelError`/`KernelResult`; el mapa
 solo detalla las dependencias estructurales.
 
@@ -125,6 +163,9 @@ solo detalla las dependencias estructurales.
 
 1. Crea `src/<nombre>.rs` con un tipo que implemente `Driver` (`name`,
    `class`, `id_table`, `probe` y, si aplica, `remove`/`suspend`/`resume`).
+   Para un controlador con estado propio, sigue el patrón `e1000e/` o
+   `nvme/controller.rs`: genérico sobre `MmioAccess` y un trait DMA, sin
+   `unsafe`, con tests de host.
 2. Declara `pub mod <nombre>;` y el re-export en `src/lib.rs`.
 3. Usa `DeviceResources` para MMIO/I/O/DMA/IRQ; no accedas a hardware
    directamente desde este crate.
@@ -147,9 +188,11 @@ solo detalla las dependencias estructurales.
   propio `virtio_input/` porque incluye codec, config, estado y mock.
 - **NVMe/xHCI**: añade comandos, TRB o estructuras en el módulo existente con
   tests de layout. Si crece, divide por dominio antes de superar 600 líneas.
-- **ACPI**: añade el parser de tabla en `acpi/` cuando se haga la división
-  pendiente; valida firma, longitud y checksum y no confíes en tamaños del
-  firmware.
+- **ACPI**: las tablas nuevas van en `src/acpi/` (`dmar.rs` es el ejemplo); no
+  añadas más responsabilidades a `acpi.rs`, que sigue pendiente de dividir.
+  Valida firma, longitud y checksum, no confíes en tamaños del firmware y no
+  interpretes AML. El descubrimiento del root y el inventario viven en
+  `acpi/tables.rs`; cualquier parser nuevo se registra allí por firma.
 
 ### Nuevos identificadores o constantes
 
@@ -168,6 +211,9 @@ solo detalla las dependencias estructurales.
   el límite de líneas.
 - Transportes: usa el patrón `MockPortIo` de `virtio_pci.rs` (mapa de puertos y
   registro de operaciones); no ejecutes `in`/`out` reales en host.
+- MMIO/DMA: usa `MmioRegion::test_buffer` y un `Dma` en memoria como en
+  `e1000e/device/tests.rs` o `nvme/controller/tests.rs`; simula el
+  self-clear de reset y los writebacks de los descriptores en el mock.
 - ACPI: construye imágenes sintéticas con checksum válido y casos corruptos,
   como en `acpi.rs`.
 - E2E y hardware: en `kernel-tests` (QEMU/OVMF), no en este repo.
@@ -181,14 +227,15 @@ solo detalla las dependencias estructurales.
 | `pci` | 19 | BDF, entradas malformadas, clases, BARs, address legacy, capabilities (7) y BARs 64 bits/sondeo (6). |
 | `virtio` | 5 | Layouts, geometría de cola, validación, header de virtio-blk y constantes de `virtio::net`/`virtio::ninep` (estas se prueban en `kernel`). |
 | `virtio_pci` | 6 | Offsets/IDs legacy, features, capacidad, selección de cola, status/ISR/notify e `io_base`. |
-| `virtio_pci_modern` | 14 | Capabilities (3), features/sequencing, colas, notify, ISR, reset y device config (11). |
+| `virtio_pci_modern` | 15 | Capabilities (3), features/sequencing, colas, notify, ISR, reset y device config (12). |
 | `virtio_gpu` | 46 | Layouts, encoder/decoder, errores, pitch/backing/IDs, ciclo del driver, timeout/busy, fences y mock. |
 | `virtio_input` | 13 | Evento LE/truncado, config ID/EV_BITS/devids/absinfo, features/estado, lotes SYN, repeat, drops del sink e IDs QEMU. |
-| `nvme` | 4 | Comando/completion, status, Identify Controller y cursores de cola. |
-| `xhci` | 2 | TRB de 16 bytes y anillo con vuelta de ciclo. |
-| `acpi` | 14 | RSDP v1/v2, cabeceras, MADT, MCFG, FADT y helpers de firma. |
+| `nvme` | 13 | Comando/completion, status, Identify Controller, cursores de cola y controlador con MMIO/DMA simulados. |
+| `e1000e` | 17 | Layout DMA/descriptores, IDs PCI, reset/MAC/programación de rings, ownership TX, wrap TX/RX, cola llena, errores RX/TX, desbordes, link, bits de STATUS y mapeo de errores. |
+| `xhci` | 22 | TRB, cursores de anillo, controlador, HID y report parsing. |
+| `acpi` | 33 | 15 base (RSDP, cabeceras, MADT, MCFG, FADT, helpers), 10 de `dmar` y 8 de `tables`. |
 | `rtc` | 8 | CMOS, BCD/binario, 12/24 h, siglo, fechas Unix y update-in-progress acotado. |
-| **Total** | **133** | Verificado con `cargo test -p kernel-drivers --offline`. |
+| **Total** | **199** | Verificado con `cargo test -p kernel-drivers --offline`. |
 
 Comandos:
 
@@ -225,7 +272,7 @@ kernel-drivers -> kernel-abi, kernel-core
   `kernel-user` o `kernel-tools`.
 - Sin dependencias circulares entre crates; el grafo de `Cargo.toml` manda.
 - Límite blando: 600 líneas por archivo; duro: 800 (estándar 19 §2.1).
-  `src/acpi.rs` tiene 1184 líneas y es la única infracción actual. Debe
-  dividirse en `acpi/mod.rs` + `rsdp.rs`, `header.rs`, `madt.rs`, `mcfg.rs`,
-  `fadt.rs` y `tests.rs` antes de añadir nuevas tablas; hasta entonces, no
-  añadir más responsabilidades al archivo.
+  `src/acpi.rs` tiene 1298 líneas y sigue siendo la única infracción: la
+  división pendiente es `acpi/mod.rs` + `rsdp.rs`, `header.rs`, `madt.rs`,
+  `mcfg.rs`, `fadt.rs` y `tests.rs`. Las responsabilidades nuevas ya viven en
+  `acpi/tables.rs` y `acpi/dmar.rs`; no añadas más tablas a `acpi.rs`.

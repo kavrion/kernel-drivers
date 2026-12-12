@@ -10,6 +10,20 @@ use core::iter::FusedIterator;
 use kernel_core::mem::PhysAddr;
 use kernel_core::{KernelError, KernelResult};
 
+pub mod dmar;
+mod tables;
+
+pub use dmar::{
+    Atsr, DMAR_SIGNATURE, DeviceScope, DeviceScopes, Dmar, DmarUnit, DmarUnits, Drhd, Rmrr,
+};
+pub use tables::{AcpiTables, MAX_ROOT_ENTRIES, MAX_SSDT, RootTableKind, SsdtList, TableRef};
+
+/// Upper bound applied to any firmware table image accepted by this crate.
+///
+/// The kernel uses the same limit when it maps an ACPI table, so discovery
+/// never validates or walks more memory than the platform layer exposes.
+pub const MAX_ACPI_TABLE_SIZE: usize = 1 << 20;
+
 /// RSDP signature, including the trailing space.
 pub const RSDP_SIGNATURE: [u8; 8] = *b"RSD PTR ";
 /// Size of the ACPI 1.0 RSDP.
@@ -29,6 +43,8 @@ pub const XSDT_SIGNATURE: [u8; 4] = *b"XSDT";
 pub const FADT_SIGNATURE: [u8; 4] = *b"FACP";
 /// Differentiated System Description Table signature.
 pub const DSDT_SIGNATURE: [u8; 4] = *b"DSDT";
+/// Secondary System Description Table signature.
+pub const SSDT_SIGNATURE: [u8; 4] = *b"SSDT";
 /// Multiple APIC Description Table signature.
 pub const MADT_SIGNATURE: [u8; 4] = *b"APIC";
 /// Memory Mapped Configuration space Table signature.
@@ -69,6 +85,10 @@ pub const MCFG_BASE_ALIGNMENT: u64 = 0x1000;
 
 /// Smallest FADT image that includes the flags word.
 pub const FADT_MIN_SIZE: usize = 116;
+/// Offset of the 32-bit DSDT address.
+pub const FADT_DSDT_OFFSET: usize = 40;
+/// Offset of the 64-bit X_DSDT address (ACPI 2.0+ FADT).
+pub const FADT_X_DSDT_OFFSET: usize = 140;
 /// Offset of the PM1a control block.
 pub const FADT_PM1A_CONTROL_OFFSET: usize = 64;
 /// Offset of the PM1b control block.
@@ -690,6 +710,10 @@ pub struct Fadt {
     pub flags: u32,
     pub pm1a_control: u32,
     pub pm1b_control: u32,
+    /// Legacy 32-bit DSDT address, when the field is present and non-zero.
+    pub dsdt: Option<u32>,
+    /// 64-bit X_DSDT address (ACPI 2.0+), when present and non-zero.
+    pub x_dsdt: Option<u64>,
 }
 
 impl Fadt {
@@ -726,6 +750,19 @@ impl Fadt {
             (GenericAddress::default(), 0)
         };
 
+        let dsdt = if length >= FADT_DSDT_OFFSET + 4 {
+            let address = read_u32(table, FADT_DSDT_OFFSET)?;
+            (address != 0).then_some(address)
+        } else {
+            None
+        };
+        let x_dsdt = if length >= FADT_X_DSDT_OFFSET + 8 {
+            let address = read_u64(table, FADT_X_DSDT_OFFSET)?;
+            (address != 0).then_some(address)
+        } else {
+            None
+        };
+
         Ok(Self {
             header,
             reset_register,
@@ -733,7 +770,14 @@ impl Fadt {
             flags,
             pm1a_control,
             pm1b_control,
+            dsdt,
+            x_dsdt,
         })
+    }
+
+    /// Published DSDT address, preferring the 64-bit X_DSDT field.
+    pub fn dsdt_address(&self) -> Option<u64> {
+        self.x_dsdt.or(self.dsdt.map(u64::from))
     }
 
     /// PM1a control block I/O port.
@@ -772,6 +816,53 @@ fn read_u32(bytes: &[u8], offset: usize) -> KernelResult<u32> {
 
 fn read_u64(bytes: &[u8], offset: usize) -> KernelResult<u64> {
     Ok(u64::from_le_bytes(read_array(bytes, offset)?))
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::{RSDP_SIGNATURE, RSDP_V1_SIZE, RSDP_V2_SIZE, TABLE_HEADER_SIZE, checksum8};
+
+    /// Recompute the table checksum byte at offset 9.
+    pub(crate) fn seal_table(table: &mut [u8]) {
+        table[9] = 0;
+        let sum = checksum8(table);
+        table[9] = 0u8.wrapping_sub(sum);
+    }
+
+    /// Build a checksum-valid table with a synthetic header and `body`.
+    pub(crate) fn build_table(signature: [u8; 4], revision: u8, body: &[u8]) -> Vec<u8> {
+        let mut table = vec![0u8; TABLE_HEADER_SIZE + body.len()];
+        let length = table.len() as u32;
+        table[0..4].copy_from_slice(&signature);
+        table[4..8].copy_from_slice(&length.to_le_bytes());
+        table[8] = revision;
+        table[10..16].copy_from_slice(b"KERNEL");
+        table[16..24].copy_from_slice(b"KERNEL  ");
+        table[24..28].copy_from_slice(&1u32.to_le_bytes());
+        table[28..32].copy_from_slice(b"KRNL");
+        table[32..36].copy_from_slice(&1u32.to_le_bytes());
+        table[TABLE_HEADER_SIZE..].copy_from_slice(body);
+        seal_table(&mut table);
+        table
+    }
+
+    /// Build an ACPI 2.0 RSDP pointing at a synthetic XSDT and/or RSDT.
+    pub(crate) fn build_rsdp(xsdt: Option<u64>, rsdt: Option<u32>) -> Vec<u8> {
+        let mut bytes = vec![0u8; RSDP_V2_SIZE];
+        bytes[0..8].copy_from_slice(&RSDP_SIGNATURE);
+        bytes[9..15].copy_from_slice(b"KERNEL");
+        bytes[15] = 2;
+        bytes[16..20].copy_from_slice(&rsdt.unwrap_or(0).to_le_bytes());
+        bytes[20..24].copy_from_slice(&(RSDP_V2_SIZE as u32).to_le_bytes());
+        bytes[24..32].copy_from_slice(&xsdt.unwrap_or(0).to_le_bytes());
+        bytes[8] = 0;
+        let sum = checksum8(&bytes[..RSDP_V1_SIZE]);
+        bytes[8] = 0u8.wrapping_sub(sum);
+        bytes[32] = 0;
+        let sum = checksum8(&bytes);
+        bytes[32] = 0u8.wrapping_sub(sum);
+        bytes
+    }
 }
 
 #[cfg(test)]
@@ -1180,5 +1271,28 @@ mod tests {
     fn fadt_rejects_other_table_signatures() {
         let bytes = build_table(MADT_SIGNATURE, 5, &[0u8; FADT_MIN_SIZE]);
         assert_eq!(Fadt::parse(&bytes), Err(KernelError::Corrupted));
+    }
+
+    #[test]
+    fn fadt_extracts_legacy_and_extended_dsdt_addresses() {
+        let mut body = vec![0u8; FADT_X_DSDT_OFFSET + 8 - TABLE_HEADER_SIZE];
+        body[FADT_DSDT_OFFSET - TABLE_HEADER_SIZE..][..4].copy_from_slice(&0x3000u32.to_le_bytes());
+        body[FADT_X_DSDT_OFFSET - TABLE_HEADER_SIZE..][..8]
+            .copy_from_slice(&0x1_0000_3000u64.to_le_bytes());
+
+        let bytes = build_table(FADT_SIGNATURE, 6, &body);
+        let fadt = Fadt::parse(&bytes).unwrap();
+        assert_eq!(fadt.dsdt, Some(0x3000));
+        assert_eq!(fadt.x_dsdt, Some(0x1_0000_3000));
+        assert_eq!(fadt.dsdt_address(), Some(0x1_0000_3000));
+
+        let mut legacy = vec![0u8; FADT_MIN_SIZE - TABLE_HEADER_SIZE];
+        legacy[FADT_DSDT_OFFSET - TABLE_HEADER_SIZE..][..4]
+            .copy_from_slice(&0x4000u32.to_le_bytes());
+        let bytes = build_table(FADT_SIGNATURE, 1, &legacy);
+        let fadt = Fadt::parse(&bytes).unwrap();
+        assert_eq!(fadt.dsdt, Some(0x4000));
+        assert_eq!(fadt.x_dsdt, None);
+        assert_eq!(fadt.dsdt_address(), Some(0x4000));
     }
 }

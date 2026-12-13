@@ -18,7 +18,7 @@ Detalle canónico: [tecnica/04-errores-tests-estado.md](tecnica/04-errores-tests
 - AML mínimo en `src/acpi/aml.rs`: namespace, `Name`/`Scope`/`Device`/`Method`,
   `Package`/`Buffer`/integers, evaluador acotado y `\_S5`; el kernel hace
   poweroff ACPI (`reboot(2)` y builtin `poweroff`) y el smoke AML lo verifica.
-- 273 tests host y clippy limpio.
+- 279 tests host y clippy limpio.
 
 ## Estado
 
@@ -44,7 +44,8 @@ Detalle canónico: [tecnica/04-errores-tests-estado.md](tecnica/04-errores-tests
 - NVMe: ABI de comando/completion y controlador completo por polling: reset,
   AQA/ASQ/ACQ, doorbells, Identify Controller/Namespace, Create I/O CQ/SQ,
   PRP1/PRP2/PRP list, read/write/flush y errores tipados; su DMA pasa por el
-  IOMMU y usa MSI-X (vector 0x51) con polling de respaldo. Sin SGL.
+  IOMMU y usa MSI-X estable (vector 0x51, CQ única con IEN y reintento de
+  CQE torn) con polling de respaldo. Sin SGL.
 - e1000e (Intel 82574L): controlador completo por polling con BAR0 MMIO,
   reset, MAC de RAL0/RAH0, `RFCTL.EXTEN` limpio, rings legacy de 16 B,
   descriptores de 16 B, 16 buffers RX/TX, `transmit` asíncrono, `receive`/

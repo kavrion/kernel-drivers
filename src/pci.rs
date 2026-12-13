@@ -15,6 +15,7 @@ use crate::driver::Class;
 
 pub mod bar;
 pub mod capability;
+pub mod msix;
 
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -23,6 +24,12 @@ pub use bar::{BAR_COUNT, read_bar, read_bars};
 pub use capability::{
     CAP_ID_MSIX, CAP_ID_VENDOR_SPECIFIC, CAPABILITY_POINTER, CapabilityWalker, FIRST_CAPABILITY,
     MAX_CAPABILITIES, PciCapability, STATUS_CAPABILITY_LIST, STATUS_REGISTER, find_capability,
+};
+pub use msix::{
+    CAP_ID_MSI, MSIX_ENTRY_SIZE, MSIX_MAX_VECTORS, MSIX_VECTOR_MASK, MsixCapability, MsixEntry,
+    MsixPba, MsixTable, X86_MSI_ADDRESS_BASE, X86_MSI_DELIVERY_FIXED, X86_MSI_DELIVERY_INIT,
+    X86_MSI_DELIVERY_LOWEST, X86_MSI_DELIVERY_NMI, X86_MSI_DELIVERY_SMI, find_vector,
+    x86_msi_address, x86_msi_data, x86_msi_data_with,
 };
 
 /// Size of the PCI configuration space per function.

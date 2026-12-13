@@ -267,7 +267,8 @@ Límites actuales:
 - xHCI: solo TRB, constantes y cursor de anillo; sin contextos, slots,
   endpoints, event ring ni puertos.
 - ACPI: RSDP, cabecera, recorrido XSDT/RSDT con inventario FACP/DSDT/SSDT,
-  DMAR (DRHD/RMRR/ATSR), MADT, MCFG y FADT; sin intérprete AML. El
+  DMAR (DRHD/RMRR/ATSR), MADT, MCFG y FADT; AML mínimo para `\_S5`/`_CRS`/
+  `_PRT`/`_DSM` y VT-d real (`vtd.rs`). El
   descubrimiento está listo, pero `kernel/src/init.rs` todavía no lo consume.
 - DMAR describe el IOMMU, pero no se programa: sin context tables,
   second-level translation, fault queues ni IOTLB. Es el siguiente bloque F5.

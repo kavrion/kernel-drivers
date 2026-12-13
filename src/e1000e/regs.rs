@@ -18,6 +18,10 @@ pub const CTRL_EXT: usize = 0x0018;
 pub const MDIC: usize = 0x0020;
 /// Interrupt Cause Read.
 pub const ICR: usize = 0x00c0;
+/// Extended Interrupt Auto Clear mask.
+pub const EIAC: usize = 0x00dc;
+/// Interrupt Vector Allocation Register.
+pub const IVAR: usize = 0x00e4;
 /// Interrupt Mask Set/Read.
 pub const IMS: usize = 0x00d0;
 /// Interrupt Mask Clear.
@@ -30,6 +34,29 @@ pub const TCTL: usize = 0x0400;
 pub const TIPG: usize = 0x0410;
 /// Receive Filter Control.
 pub const RFCTL: usize = 0x5008;
+
+/// Interrupt mask: transmit descriptor written back.
+pub const IMS_TXDW: u32 = 1 << 0;
+/// Interrupt mask: link status change.
+pub const IMS_LSC: u32 = 1 << 2;
+/// Interrupt mask: receive descriptor minimum threshold.
+pub const IMS_RXDMT0: u32 = 1 << 4;
+/// Interrupt mask: receiver overrun.
+pub const IMS_RXO: u32 = 1 << 6;
+/// Interrupt mask: receiver timer.
+pub const IMS_RXT0: u32 = 1 << 7;
+/// Interrupt mask: receive queue 0 (MSI-X).
+pub const IMS_RXQ0: u32 = 1 << 20;
+/// Interrupt mask: transmit queue 0 (MSI-X).
+pub const IMS_TXQ0: u32 = 1 << 22;
+/// Interrupt mask: other causes (link, errors) (MSI-X).
+pub const IMS_OTHER: u32 = 1 << 24;
+/// MSI-X causes routed through vector 0.
+pub const EIAC_MSIX: u32 = IMS_RXQ0 | IMS_TXQ0 | IMS_OTHER;
+/// IVAR value mapping every cause to vector 0 with the valid bit set.
+pub const IVAR_ALL_VECTOR0: u32 = 0x0008_8888;
+/// `CTRL_EXT.IAME`: keep IMS asserted across MSI-X notifications.
+pub const CTRL_EXT_IAME: u32 = 1 << 27;
 
 /// Receive Descriptor Base Address Low (queue 0).
 pub const RDBAL0: usize = 0x2800;

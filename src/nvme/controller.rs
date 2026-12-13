@@ -60,7 +60,7 @@ pub const MAX_IO_BYTES: usize = DATA_PAGES * PAGE;
 /// The value is deliberately generous for QEMU/TCG and host-backed images,
 /// like the virtio-blk budget. A real timeout is reported as
 /// [`NvmeError::Timeout`]; the boot path keeps running without the device.
-pub const MAX_POLL_ITERATIONS: u32 = 50_000_000;
+pub const MAX_POLL_ITERATIONS: u32 = 200_000_000;
 /// NSID of the single namespace exposed by this driver.
 pub const NAMESPACE_ID: u32 = 1;
 /// Logical block size required by the block adapter.

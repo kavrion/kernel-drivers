@@ -13,11 +13,13 @@ use kernel_core::{KernelError, KernelResult};
 pub mod aml;
 pub mod dmar;
 mod tables;
+pub mod tpm2;
 
 pub use dmar::{
     Atsr, DMAR_SIGNATURE, DeviceScope, DeviceScopes, Dmar, DmarUnit, DmarUnits, Drhd, Rmrr,
 };
 pub use tables::{AcpiTables, MAX_ROOT_ENTRIES, MAX_SSDT, RootTableKind, SsdtList, TableRef};
+pub use tpm2::{TPM2_SIGNATURE, TPM2_START_METHOD_CRB, TPM2_START_METHOD_TIS, Tpm2, Tpm2LogArea};
 
 /// Upper bound applied to any firmware table image accepted by this crate.
 ///

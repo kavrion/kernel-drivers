@@ -1,4 +1,4 @@
-//! kernel-drivers: PCIe, virtio, NVMe, xHCI and ACPI.
+//! kernel-drivers: PCIe, virtio, NVMe, xHCI, ACPI and TPM2.
 //!
 //! Layering: `kernel` composes this crate; `kernel-drivers` depends only on
 //! `kernel-abi` and `kernel-core`. No `unsafe` is allowed here: MMIO, DMA and port
@@ -22,7 +22,9 @@
 //! - xHCI TRBs, software/hardware ring cursors, type/completion constants and
 //!   the polling controller with boot-keyboard HID decoding ([`xhci`]);
 //! - ACPI RSDP/table-header checks, XSDT/RSDT discovery of FACP/DSDT/SSDT,
-//!   and DMAR (VT-d) DRHD/RMRR/ATSR parsing ([`acpi`]);
+//!   DMAR (VT-d) DRHD/RMRR/ATSR and TPM2 table parsing ([`acpi`]);
+//! - the TPM2 CRB polling foundation over a safe MMIO transport and TPM2
+//!   command/response codecs ([`tpm2`]);
 //! - the CMOS real-time clock and Unix-time conversion ([`rtc`]).
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -38,6 +40,7 @@ pub mod e1000e;
 pub mod nvme;
 pub mod pci;
 pub mod rtc;
+pub mod tpm2;
 pub mod virtio;
 pub mod virtio_gpu;
 pub mod virtio_input;
@@ -48,7 +51,8 @@ pub mod xhci;
 
 pub use acpi::{
     AcpiTables, Atsr, DMAR_SIGNATURE, DeviceScope, Dmar, DmarUnit, Drhd, Fadt, Rmrr, RootTableKind,
-    Rsdp, SsdtList, TableHeader, TableRef,
+    Rsdp, SsdtList, TPM2_SIGNATURE, TPM2_START_METHOD_CRB, TPM2_START_METHOD_TIS, TableHeader,
+    TableRef, Tpm2, Tpm2LogArea,
 };
 pub use driver::{
     Bus, Class, Device, DeviceId, DeviceResources, DmaRegion, Driver, IoRegion, MmioRegion, PortIo,
@@ -65,6 +69,13 @@ pub use nvme::{
 };
 pub use pci::{Bar, LegacyPciConfig, PciAddress, PciClass, PciConfig};
 pub use rtc::{CmosRtc, RtcDateTime, RtcError, RtcRegisters};
+pub use tpm2::{
+    CrbDriver, CrbLayout, MMIO_WINDOW_SIZE, PcrSelection, TisTransport, TpmCapabilityResponse,
+    TpmDigest, TpmError, TpmPcrReadResponse, TpmProperty, TpmResponseHeader, TpmResult,
+    TpmTransport, get_capability_command, parse_get_capability_response, parse_pcr_extend_response,
+    parse_pcr_read_response, parse_response_header, parse_startup_response,
+    pcr_extend_sha256_command, pcr_read_command, startup_command,
+};
 pub use virtio::blk::VirtioBlkReqHeader;
 pub use virtio::{
     AvailRing, QueueLayout, UsedElem, UsedRing, VirtioDevice, VirtioError, VirtioQueue, VirtqDesc,

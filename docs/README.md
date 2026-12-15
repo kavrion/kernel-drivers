@@ -2,7 +2,7 @@
 
 Esta carpeta documenta `kernel-drivers`, el crate de contratos y drivers de
 hardware del kernel: modelo de bus/dispositivo/driver, PCI/PCIe, virtio,
-virtio-gpu, virtio-input, NVMe, e1000e (Intel 82574L), xHCI y ACPI. El portal
+virtio-gpu, virtio-input, NVMe, e1000e (Intel 82574L), xHCI, ACPI y TPM2. El portal
 no repite el diseño de los documentos técnicos ni el árbol de
 `estructura.md`; ayuda a localizar el contrato, el módulo y la prueba que
 corresponden a cada cambio.
@@ -15,7 +15,7 @@ corresponden a cada cambio.
 |---|---|---|
 | Portal | `README.md` (este archivo) | Navegación, mapa por tareas y estado resumido. |
 | Índice | [`tecnica.md`](tecnica.md) | Tabla de dominios y criterio para elegir cada uno. |
-| Detalle | [`tecnica/01-modelo-y-pci.md`](tecnica/01-modelo-y-pci.md), [`02-virtio.md`](tecnica/02-virtio.md), [`03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md), [`04-errores-tests-estado.md`](tecnica/04-errores-tests-estado.md), [`05-virtio-gpu.md`](tecnica/05-virtio-gpu.md), [`06-e1000e.md`](tecnica/06-e1000e.md) | Contratos, layouts ABI, comportamiento y límites por dominio. |
+| Detalle | [`tecnica/01-modelo-y-pci.md`](tecnica/01-modelo-y-pci.md), [`02-virtio.md`](tecnica/02-virtio.md), [`03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md), [`04-errores-tests-estado.md`](tecnica/04-errores-tests-estado.md), [`05-virtio-gpu.md`](tecnica/05-virtio-gpu.md), [`06-e1000e.md`](tecnica/06-e1000e.md), [`07-tpm2.md`](tecnica/07-tpm2.md) | Contratos, layouts ABI, comportamiento y límites por dominio. |
 | Estructura | [`estructura.md`](estructura.md) | Organización de `src/`, mapa de módulos y límites de dependencia. |
 
 Rutas de lectura recomendadas:
@@ -50,6 +50,7 @@ externos.
 | [`tecnica/04-errores-tests-estado.md`](tecnica/04-errores-tests-estado.md) | Calidad y estado | Errores, estilo, tests host, comandos y próximos pasos | Para validar un cambio o revisar deuda | Errores, Tests, Estado |
 | [`tecnica/05-virtio-gpu.md`](tecnica/05-virtio-gpu.md) | Virtio-gpu 2D | Protocolo de control, codec, recursos, driver de polling, mock, límites e integración | Para implementar o revisar el driver 2D y su wiring | Protocolo, Codec, Recursos, Driver, Integración |
 | [`tecnica/06-e1000e.md`](tecnica/06-e1000e.md) | Intel 82574L | Registros, reset, MAC, rings legacy, layout DMA, ownership, errores, límites e integración | Para implementar o revisar el NIC y su adaptador `NetDevice` | API, Layout DMA, Descriptores, Init, TX/RX, Límites |
+| [`tecnica/07-tpm2.md`](tecnica/07-tpm2.md) | TPM 2.0 | ACPI `TPM2`, transporte MMIO seguro, CRB por polling con deadline, stub TIS, codecs big-endian y límites | Para revisar o integrar TPM2 en `kernel` | ACPI TPM2, Transporte, CRB, Comandos, Límites, Integración |
 | [`estructura.md`](estructura.md) | Organización del crate | Árbol de `src/`, responsabilidad por archivo, mapa de módulos, dónde añadir código, tests y límites | Antes de añadir un módulo, constante o test | §2 Responsabilidad por archivo, §3 Mapa de módulos, §4 Dónde añadir código, §6 Qué no debe entrar, §7 Límites |
 | `README.md` | Portal de navegación | Inventario, tareas, módulos, contratos, tests y deuda | Para orientarse rápido | Este documento |
 
@@ -84,6 +85,7 @@ Referencias primarias fuera de `docs/`:
 | Parsear MADT, MCFG o FADT | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §ACPI | `../src/acpi.rs` (`Madt`, `Mcfg`, `Fadt`) | `acpi::tests`; `boot-smoke.sh` de forma indirecta |
 | Descubrir XSDT/RSDT, DSDT o SSDT | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §ACPI | `../src/acpi/tables.rs` (`AcpiTables`, `TableRef`, `SsdtList`) con un closure lector | `acpi::tables::tests` |
 | Parsear DMAR (VT-d) | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §DMAR | `../src/acpi/dmar.rs` (`Dmar`, `Drhd`, `Rmrr`, `Atsr`) | `acpi::dmar::tests` |
+| Parsear ACPI TPM2 o integrar TPM2 | [`tecnica/07-tpm2.md`](tecnica/07-tpm2.md) | `../src/acpi/tpm2.rs` (`Tpm2`), `../src/tpm2/` (`CrbDriver`, `TpmTransport`, codecs) | `acpi::tpm2::tests`, `tpm2::tests` |
 | Integrar el descubrimiento en `kernel` | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §Plan de integración | `kernel/src/init.rs` (fuera de este repo): `AcpiTables::parse` y log `kernel: iommu dmar units=N` | Smoke QEMU con `-device intel-iommu` |
 | Añadir una tabla ACPI | `estructura.md` §4 y §7 | `../src/acpi/<tabla>.rs` y registro por firma en `acpi/tables.rs`; no ampliar `acpi.rs` | Tests del submódulo |
 | Escribir tests con puertos simulados | `estructura.md` §4 «Nuevos tests» | `../src/virtio_pci.rs` (`MockPortIo`) | `cargo test -p kernel-drivers --offline` |
@@ -102,10 +104,11 @@ Referencias primarias fuera de `docs/`:
 | `nvme` | [`nvme.rs`](../src/nvme.rs), [`nvme/`](../src/nvme/) | ABI de comando/completion, colas, Identify y controlador de polling con PRP y read/write/flush | `NvmeCommand`, `Completion`, `NvmeController`, `NvmeDma`, `NvmeInfo`, `NvmeError`, `IdentifyController` | 13 |
 | `e1000e` | [`e1000e/`](../src/e1000e/) | NIC Intel 82574L por polling: reset, MAC, rings legacy, DMA, TX/RX y errores tipados | `E1000e`, `Dma`, `E1000eError`, `InitOptions`, `ServiceReport`, `RxDescriptor`, `TxDescriptor`, `pci_ids` | 17 |
 | `xhci` | [`xhci.rs`](../src/xhci.rs), [`xhci/`](../src/xhci/) | TRB, constantes, cursores de anillo, controlador por polling (reset, rings, contextos, puertos) y decodificador HID boot | `Trb`, `TrbSlot`, `Ring`, `TrbRing`, `trb_type`, `completion_code`, `XhciController`, `XhciError`, `XhciLayout`, `KeyboardInfo`, `BootKeyboard` | 22 |
-| `acpi` | [`acpi.rs`](../src/acpi.rs), [`acpi/tables.rs`](../src/acpi/tables.rs), [`acpi/dmar.rs`](../src/acpi/dmar.rs) | Descubrimiento XSDT/RSDT con FACP/DSDT/SSDT, parser DMAR (DRHD/RMRR/ATSR) y tablas estáticas (MADT/MCFG/FADT) | `AcpiTables`, `TableRef`, `SsdtList`, `Dmar`, `DmarUnit`, `Drhd`, `Rmrr`, `Atsr`, `DeviceScope`, `Rsdp`, `TableHeader`, `Madt`, `Mcfg`, `Fadt` | 33 |
+| `acpi` | [`acpi.rs`](../src/acpi.rs), [`acpi/tables.rs`](../src/acpi/tables.rs), [`acpi/dmar.rs`](../src/acpi/dmar.rs), [`acpi/tpm2.rs`](../src/acpi/tpm2.rs) | Descubrimiento XSDT/RSDT con FACP/DSDT/SSDT, parsers DMAR (DRHD/RMRR/ATSR) y TPM2, y tablas estáticas (MADT/MCFG/FADT) | `AcpiTables`, `TableRef`, `SsdtList`, `Dmar`, `DmarUnit`, `Drhd`, `Rmrr`, `Atsr`, `Tpm2`, `Tpm2LogArea`, `DeviceScope`, `Rsdp`, `TableHeader`, `Madt`, `Mcfg`, `Fadt` | 65 |
+| `tpm2` | [`tpm2/mod.rs`](../src/tpm2/mod.rs), [`tpm2/crb.rs`](../src/tpm2/crb.rs), [`tpm2/commands.rs`](../src/tpm2/commands.rs), [`tpm2/transport.rs`](../src/tpm2/transport.rs) | Base TPM 2.0 no-hardware: trait MMIO de 4 KiB, CRB por polling con deadline, stub TIS y codecs big-endian | `TpmTransport`, `TpmError`, `CrbDriver`, `TisTransport`, `PcrSelection`, `TpmDigest`, `startup_command`, `get_capability_command`, `pcr_read_command`, `pcr_extend_sha256_command`, `parse_*` | 12 |
 | `rtc` | [`rtc.rs`](../src/rtc.rs) | Reloj CMOS y conversión a tiempo Unix | `CmosRtc`, `RtcDateTime`, `RtcError`, `RtcRegisters` | 8 |
 
-Total actual: **199 tests de host** (verificado con `cargo test -p kernel-drivers --offline`).
+Total actual: **299 tests de host** (verificado con `cargo test -p kernel-drivers --offline`).
 
 ## Contratos con el kernel y reglas de dependencia
 
@@ -184,7 +187,7 @@ Reglas de dependencia:
 
 - Prohibido depender de `kernel`, `kernel-fs`, `kernel-net`, `kernel-gfx`,
   `kernel-user` o `kernel-tools`.
-- Sin `unsafe`, sin `alloc` fuera de tests y sin crates externos.
+- Sin `unsafe`, sin crates externos; `alloc` se usa solo en parsers/codecs acotados (`acpi::aml`, `tpm2::commands`).
 - Sin programación directa de MMIO, DMA, doorbells, PRP/SGL o handlers IRQ.
 - Sin composición de drivers, orden de arranque ni exposición en `/sys`; eso
   pertenece a `kernel`.

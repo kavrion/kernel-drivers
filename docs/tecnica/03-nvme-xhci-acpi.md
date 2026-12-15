@@ -189,7 +189,7 @@ consumir tiempo de polling.
   hot-unplug recovery;
 - la ventana DMA no se libera (no hay free de frames).
 
-## 3. ACPI (`acpi.rs`, `acpi/tables.rs` y `acpi/dmar.rs`)
+## 3. ACPI (`acpi.rs`, `acpi/tables.rs`, `acpi/dmar.rs` y `acpi/tpm2.rs`)
 
 ### Inventario
 
@@ -203,6 +203,7 @@ consumir tiempo de polling.
 | MADT | `Madt::parse` | APICs locales/I/O, overrides y NMI. |
 | MCFG | `Mcfg::parse` | ventanas ECAM por segmento y rango de buses. |
 | DMAR | `Dmar::parse` | DRHD, RMRR y ATSR con sus device scopes. |
+| TPM2 | `Tpm2::parse` | control address, start method y trailer de log (rev >= 4); ver [`07-tpm2.md`](07-tpm2.md). |
 
 Todas las longitudes del firmware se comprueban contra el buffer real y
 `MAX_ACPI_TABLE_SIZE` (1 MiB); ninguna firma, longitud o checksum se acepta
@@ -218,8 +219,8 @@ buffers sintéticos y en `kernel` será `read_table`.
 Valida la cabecera del root (firma XSDT/RSDT, longitud, checksum), exige que el
 payload sea un número entero de entradas de 4 u 8 bytes, limita el root a
 `MAX_ROOT_ENTRIES = 128` entradas y valida la cabecera de cada tabla hija. Las
-tablas ausentes o con checksum inválido se omiten; un DMAR con checksum válido
-pero estructuras corruptas se propaga como `KernelError::Corrupted`.
+tablas ausentes o con checksum inválido se omiten; un DMAR o un TPM2 con
+checksum válido pero contenido corrupto se propaga como `KernelError::Corrupted`.
 
 La vista resultante es:
 
@@ -229,6 +230,7 @@ AcpiTables {
     dsdt: Option<TableRef>,   // X_DSDT, luego DSDT de 32 bits, luego root
     ssdt: SsdtList,           // hasta MAX_SSDT = 64 referencias
     dmar: Option<Dmar>,       // tabla parseada, prestada del reader
+    tpm2: Option<Tpm2>,       // tabla TPM2 copiada (getter tpm2())
 }
 ```
 

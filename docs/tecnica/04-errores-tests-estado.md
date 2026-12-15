@@ -16,7 +16,7 @@ Volver al [índice](../tecnica.md).
 
 ## 2. Tests de host
 
-La suite cubre 199 tests:
+La suite cubre 299 tests:
 
 - PCI: parseo/formato BDF, entradas malformadas, clases, BARs, codificación
   del address legacy con bit de enable/truncación, rechazo de offsets o
@@ -34,6 +34,15 @@ La suite cubre 199 tests:
 - ACPI `tables` (8): XSDT y RSDT, FACP/DSDT/SSDT/DMAR, preferencia X_DSDT con
   fallback al DSDT de 32 bits y al DSDT del root, tablas ausentes/corruptas,
   DMAR corrupto, root corrupto/desbordado/ausente, tope de SSDT y `TableRef`.
+- ACPI `tpm2` (8): tabla CRB rev 4 con log, rev 1 sin trailer, tablas
+  cortas/truncadas/firma/checksum, control nulo/desalineado, start method
+  desconocido conservado, TIS/CRB ACPI, descubrimiento XSDT y ausencia/corrupción.
+- TPM2 (12): mock CRB de 4 KiB con clock inyectado; camino feliz de PCR_Extend
+  y PCR_Read, timeouts de cmdReady/start, tope de polls con reloj congelado,
+  localidad denegada, `tpmRegValidSts`/`tpmIdle`, tamaños de respuesta, buffer
+  del caller pequeño, fallback de buffers, bounds/overflow, comando grande o
+  malformado, `TPM_RC`, stub TIS y bytes wire de Startup/GetCapability/
+  PCR_Read/PCR_Extend.
 - Virtio: tamaño/offsets de descriptor y anillos, layout de cola, validación
   de tamaño, alineación y solape, layout de `VirtioBlkReqHeader` y constantes
   de `virtio::ninep` (IDs PCI, subtipo, `F_MOUNT_TAG`, offsets del tag y
@@ -74,15 +83,15 @@ cargo check -p kernel-drivers --target x86_64-unknown-none --offline
 cargo clippy -p kernel-drivers --target x86_64-unknown-none --offline -- -D warnings
 ```
 
-Resultado esperado: 199 tests OK, `check` y `clippy` limpios (los avisos de
+Resultado esperado: 299 tests OK, `check` y `clippy` limpios (los avisos de
 workspace sobre dependencias no usadas provienen del `Cargo.toml` raíz, que no
 se modifica desde esta crate).
 
-`src/acpi.rs` tiene 1298 líneas y supera el límite duro de 800 del estándar 19
+`src/acpi.rs` tiene 1301 líneas y supera el límite duro de 800 del estándar 19
 §2.1. Sigue pendiente dividirlo en `acpi/` (`rsdp`, `header`, `madt`, `mcfg`,
 `fadt`, `tests`), como se detalla en `estructura.md`; las tablas nuevas ya
-están fuera, en `acpi/tables.rs` y `acpi/dmar.rs`, y `acpi/dmar.rs` mantiene sus
-tests en `acpi/dmar_tests.rs` para no acercarse al límite.
+están fuera, en `acpi/tables.rs`, `acpi/dmar.rs` y `acpi/tpm2.rs`, y cada
+parser mantiene sus tests en `<tabla>_tests.rs` para no acercarse al límite.
 
 ## 3. Estado y próximos pasos
 
@@ -94,10 +103,12 @@ sobre `PortIo`, transporte virtio PCI moderno (features de 64 bits, una cola
 split, notify/ISR/device config), ABI NVMe, controlador NVMe por polling,
 controlador e1000e/82574L por polling (reset, MAC, legacy rings, TX/RX,
 errores), TRB y cursor de anillo xHCI, RSDP/cabecera ACPI, recorrido XSDT/RSDT
-con inventario FACP/DSDT/SSDT, DMAR (DRHD/RMRR/ATSR), MADT, MCFG y FADT con
-checksum, el bloque virtio-gpu (protocolo, codec, bookkeeping y driver de
-polling) y el bloque virtio-input (codec LE, config, features, polling, sink y
-mock). Los drivers reales de virtio-net y virtio-9p y sus tests de layout viven
+con inventario FACP/DSDT/SSDT, DMAR (DRHD/RMRR/ATSR) y TPM2 (trailer de log
+rev >= 4), MADT, MCFG y FADT con checksum, el bloque virtio-gpu (protocolo,
+codec, bookkeeping y driver de polling), el bloque virtio-input (codec LE,
+config, features, polling, sink y mock) y la base TPM2 (transporte MMIO seguro,
+CRB por polling con deadline, stub TIS honesto y codecs big-endian de Startup,
+GetCapability, PCR_Read y PCR_Extend SHA-256). Los drivers reales de virtio-net y virtio-9p y sus tests de layout viven
 en `kernel`; el adaptador `NetDevice` de e1000e, la enumeración PCI, el bus
 master y el smoke QEMU están integrados en `kernel`/`kernel-tests`
 (`src/e1000e.rs`, `src/net.rs`, `qemu/e1000e-smoke.py`). La integración F5

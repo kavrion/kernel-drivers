@@ -1,9 +1,9 @@
 //! XSDT/RSDT walking and the early ACPI table inventory.
 //!
 //! [`AcpiTables`] discovers the FACP (FADT), DSDT, SSDTs and the optional DMAR
-//! table from a root description table. Only table identities are retained for
-//! FACP/DSDT/SSDT: an address plus the validated header length. DSDT/SSDT
-//! payloads are AML and are not interpreted here.
+//! and TPM2 tables from a root description table. Only table identities are
+//! retained for FACP/DSDT/SSDT: an address plus the validated header length.
+//! DSDT/SSDT payloads are AML and are not interpreted here.
 //!
 //! Discovery runs against a caller-provided reader so the same code can be
 //! exercised with synthetic host buffers and later wired to the kernel's
@@ -12,6 +12,7 @@
 use kernel_core::{KernelError, KernelResult};
 
 use super::dmar::{DMAR_SIGNATURE, Dmar};
+use super::tpm2::{TPM2_SIGNATURE, Tpm2};
 use super::{
     DSDT_SIGNATURE, FADT_SIGNATURE, Fadt, MAX_ACPI_TABLE_SIZE, RSDT_SIGNATURE, Rsdp,
     SSDT_SIGNATURE, TABLE_HEADER_SIZE, TableHeader, XSDT_SIGNATURE,
@@ -143,7 +144,8 @@ impl<'a> IntoIterator for &'a SsdtList {
 ///
 /// `fadt`, `dsdt` and `ssdt` are references only. The DMAR view borrows the
 /// table image returned by the reader, so the caller must keep that backing
-/// memory alive for the lifetime of this value.
+/// memory alive for the lifetime of this value. The TPM2 table is copied into
+/// its own value and remains valid after the reader's buffers go away.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AcpiTables<'a> {
     /// FACP table, when present and checksum-valid.
@@ -155,6 +157,8 @@ pub struct AcpiTables<'a> {
     pub ssdt: SsdtList,
     /// Parsed DMAR table, when present.
     pub dmar: Option<Dmar<'a>>,
+    /// Parsed TPM2 table, when present.
+    pub tpm2: Option<Tpm2>,
     root: TableRef,
     root_kind: RootTableKind,
     table_count: usize,
@@ -218,6 +222,7 @@ impl<'a> AcpiTables<'a> {
         let mut root_dsdt = None;
         let mut ssdt = SsdtList::default();
         let mut dmar = None;
+        let mut tpm2 = None;
         let mut table_count = 0usize;
 
         for chunk in entries.chunks_exact(entry_size) {
@@ -256,6 +261,8 @@ impl<'a> AcpiTables<'a> {
                 ssdt.push(reference);
             } else if header.has_signature(&DMAR_SIGNATURE) && dmar.is_none() {
                 dmar = Some(Dmar::parse(table)?);
+            } else if header.has_signature(&TPM2_SIGNATURE) && tpm2.is_none() {
+                tpm2 = Some(Tpm2::parse(table)?);
             }
         }
 
@@ -269,6 +276,7 @@ impl<'a> AcpiTables<'a> {
             dsdt,
             ssdt,
             dmar,
+            tpm2,
             root,
             root_kind,
             table_count,
@@ -293,6 +301,11 @@ impl<'a> AcpiTables<'a> {
     /// True when a DMAR table with at least one DRHD unit was found.
     pub fn has_iommu(&self) -> bool {
         self.dmar.as_ref().is_some_and(Dmar::has_iommu)
+    }
+
+    /// Parsed TPM2 table, when present.
+    pub const fn tpm2(&self) -> Option<Tpm2> {
+        self.tpm2
     }
 }
 

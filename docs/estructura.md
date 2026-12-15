@@ -20,7 +20,9 @@ kernel-drivers/
 │   │   ├── 02-virtio.md
 │   │   ├── 03-nvme-xhci-acpi.md
 │   │   ├── 04-errores-tests-estado.md
-│   │   └── 05-virtio-gpu.md
+│   │   ├── 05-virtio-gpu.md
+│   │   ├── 06-e1000e.md
+│   │   └── 07-tpm2.md
 │   └── estructura.md
 └── src/
     ├── lib.rs
@@ -70,10 +72,19 @@ kernel-drivers/
     │   ├── controller/tests.rs
     │   └── hid.rs
     ├── acpi.rs
-    └── acpi/
-        ├── tables.rs
-        ├── dmar.rs
-        └── dmar_tests.rs
+    ├── acpi/
+    │   ├── tables.rs
+    │   ├── dmar.rs
+    │   ├── dmar_tests.rs
+    │   ├── tpm2.rs
+    │   └── tpm2_tests.rs
+    ├── tpm2/
+    │   ├── mod.rs
+    │   ├── crb.rs
+    │   ├── commands.rs
+    │   ├── transport.rs
+    │   └── tests.rs
+    └── rtc.rs
 ```
 
 No hay carpeta `tests/`: los tests de host viven dentro de cada módulo.
@@ -82,7 +93,7 @@ No hay carpeta `tests/`: los tests de host viven dentro de cada módulo.
 
 | Archivo | Líneas | Responsabilidad | API principal |
 |---|---:|---|---|
-| `lib.rs` | 81 | Declara módulos y re-exporta la API pública. No contiene lógica. | Re-exports de `Driver`, `PortIo`, PCI, virtio, NVMe, e1000e, xHCI y ACPI. |
+| `lib.rs` | 99 | Declara módulos y re-exporta la API pública. No contiene lógica. | Re-exports de `Driver`, `PortIo`, PCI, virtio, NVMe, e1000e, xHCI, ACPI y TPM2. |
 | `driver.rs` | 449 | Modelo de bus/dispositivo/driver, identidad, recursos acotados y eje de port I/O. | `Bus`, `Class`, `DeviceId`, `Device`, `DeviceResources`, `MmioRegion`, `IoRegion`, `DmaRegion`, `PortIo`, `X86PortIo`, `Driver`, `MAX_REGIONS`. |
 | `pci.rs` | 525 | Direcciones BDF, clases, BARs, contrato de config space y transporte legacy; re-exporta los helpers de `pci/`. | `PciAddress`, `PciClass`, `Bar`, `PciConfig`, `LegacyPciConfig`, `read_bar`/`read_bars`, `CapabilityWalker`, `find_capability`, `PciCapability`. |
 | `pci/capability.rs` | 403 | Walker acotado de la lista de capabilities PCI, detección de ciclos y offsets malformados. | `CapabilityWalker`, `PciCapability`, `find_capability`, `MAX_CAPABILITIES`, constantes `STATUS_*`/`CAP_*`. |
@@ -119,12 +130,19 @@ No hay carpeta `tests/`: los tests de host viven dentro de cada módulo.
 | `xhci/controller.rs` | 1684 | Controlador xHCI por polling: reset, rings, ERST, DCBAA/scratchpads, contextos, puertos, transferencias de control, enumeración del teclado boot y endpoint interrupt IN. | `XhciController`, `XhciLayout`, `XhciCaps`, `XhciDma`, `XhciError`, `KeyboardInfo`, `XhciPollReport`, `HostEventSink`, `probe_layout`, codecs de TRB y descriptores. |
 | `xhci/controller/tests.rs` | 474 | Tests host de layout, caps QEMU/scratchpads, descriptores, contextos, anillos, ciclo de eventos, polling con reportes HID y stall. | 11 tests. |
 | `xhci/hid.rs` | 311 | Tabla HID usage→evdev, diff de reportes boot de 8 B, bitmap `EV_KEY` y estado del teclado. | `BootKeyboard`, `ReportEdges`, `KeyEdge`, `diff_reports`, `usage_to_keycode`, `fill_key_bitmap`. |
-| `acpi.rs` | 1298 | RSDP, cabecera común, MADT, MCFG, FADT y tests base; declara los submódulos de descubrimiento y DMAR. | `Rsdp`, `TableHeader`, `Madt`/`MadtEntry`, `Mcfg`/`McfgEntry`, `Fadt`, `GenericAddress`, helpers de checksum/firma. |
-| `acpi/tables.rs` | 635 | Recorrido acotado de XSDT/RSDT e inventario FACP/DSDT/SSDT/DMAR. | `AcpiTables`, `TableRef`, `SsdtList`, `RootTableKind`, `MAX_ROOT_ENTRIES`, `MAX_SSDT`. |
+| `acpi.rs` | 1301 | RSDP, cabecera común, MADT, MCFG, FADT y tests base; declara los submódulos de descubrimiento, DMAR y TPM2. | `Rsdp`, `TableHeader`, `Madt`/`MadtEntry`, `Mcfg`/`McfgEntry`, `Fadt`, `GenericAddress`, helpers de checksum/firma. |
+| `acpi/tables.rs` | 648 | Recorrido acotado de XSDT/RSDT e inventario FACP/DSDT/SSDT/DMAR/TPM2. | `AcpiTables`, `TableRef`, `SsdtList`, `RootTableKind`, `MAX_ROOT_ENTRIES`, `MAX_SSDT`; campo/getter `tpm2`. |
 | `acpi/aml.rs` | ~1000 | Parser/namespace/evaluador AML mínimo (`\_S5`, `_CRS`, `_PRT`, `_DSM`). | `AmlMachine`, `AmlValue`, `AmlError`, `normalize_path`. |
 | `vtd.rs` | ~1700 | VT-d: root/context/SLPT, passthrough, fault records, QI/IOTLB. | `VtdInfo`, `IommuDomain`, `program_passthrough`, `FaultRecord`. |
 | `acpi/dmar.rs` | 509 | Parser DMAR (VT-d): cabecera, DRHD, RMRR, ATSR y device scopes. | `Dmar`, `DmarUnit`, `Drhd`, `Rmrr`, `Atsr`, `DeviceScope`, constantes `DMAR_*`/`SCOPE_*`. |
 | `acpi/dmar_tests.rs` | 319 | Tests host del parser DMAR con tablas sintéticas. | 10 tests de unidades, scopes, truncamiento, overflow y límites. |
+| `acpi/tpm2.rs` | 206 | Parser de la tabla ACPI `TPM2`: cabecera, platform class, control address, start method y trailer de log rev >= 4; línea de log estable. | `Tpm2`, `Tpm2LogArea`, `TPM2_SIGNATURE`, `TPM2_START_METHOD_*`, `parse`, `summary_line`, `start_method_name`, `log_area`. |
+| `acpi/tpm2_tests.rs` | 281 | Tests host del parser TPM2 y de su descubrimiento en `AcpiTables`. | 8 tests: CRB rev 4, rev 1, tablas cortas/corruptas, control nulo/desalineado, start method desconocido, TIS/CRB ACPI, XSDT y ausencia. |
+| `tpm2/mod.rs` | 43 | Fachada del módulo TPM2: declara transport/crb/commands y re-exporta la API. | `TpmError`, `TpmTransport`, `CrbDriver`, `TisTransport`, builders/parsers TPM2. |
+| `tpm2/transport.rs` | 150 | Trait de acceso MMIO de 4 KiB con bounds, errores tipados y stub TIS. | `MMIO_WINDOW_SIZE`, `TpmTransport`, `TpmError`, `TpmResult`, `TisTransport`. |
+| `tpm2/crb.rs` | 377 | Máquina de estados CRB por polling: layout de buffers, localidad 0, cmdReady/idle, start, validación de tamaño de respuesta, deadline y liberación de localidad. | `CrbDriver<T>`, `CrbLayout`, constantes `CRB_*`, `CRB_DEFAULT_MAX_POLLS`. |
+| `tpm2/commands.rs` | 468 | Codecs big-endian de comandos/respuestas TPM2 (Startup, GetCapability, PCR_Read, PCR_Extend SHA-256 con sesión de contraseña) y validación de cabeceras/rc. | `PcrSelection`, `TpmDigest`, `TpmCapabilityResponse`, `TpmPcrReadResponse`, `startup_command`, `get_capability_command`, `pcr_read_command`, `pcr_extend_sha256_command`, `parse_*`. |
+| `tpm2/tests.rs` | 695 | Tests host con mock CRB de 4 KiB y reloj/deadline inyectados. | 12 tests: camino feliz, PCR read/extend, timeouts, localidad denegada, registros, tamaños de respuesta, bounds/fallback, TPM_RC, stub TIS y bytes wire. |
 
 ## 3. Mapa de módulos
 
@@ -147,12 +165,18 @@ lib
 ├── xhci::controller ─> kernel-core::mmio (MmioAccess), kernel-core::dma (DmaBuffer), xhci (TRB/constantes)
 ├── xhci::hid ──> ningún crate externo (tabla HID→evdev y diff de reportes)
 ├── acpi ───────> kernel-core::mem (PhysAddr), kernel-core (errores)
-├── acpi::tables ─> acpi (Rsdp, TableHeader, Fadt), acpi::dmar
-└── acpi::dmar ───> acpi (TableHeader, helpers LE), kernel-core (errores)
+├── acpi::tables ─> acpi (Rsdp, TableHeader, Fadt), acpi::dmar, acpi::tpm2
+├── acpi::dmar ───> acpi (TableHeader, helpers LE), kernel-core (errores)
+├── acpi::tpm2 ───> acpi (TableHeader, helpers LE), kernel-core (errores)
+├── tpm2::transport ─> kernel-core (KernelError)
+├── tpm2::commands ──> tpm2::transport (TpmError/TpmResult)
+├── tpm2::crb ───────> tpm2::transport, tpm2::commands
+└── tpm2 ────────────> tpm2::{transport, commands, crb}
 ```
 
-Los módulos de protocolo (`nvme`, `e1000e`, `xhci`, `acpi`) no dependen entre
-sí ni de `virtio`. `virtio_pci` es la única pieza que depende de otro módulo de
+Los módulos de protocolo (`nvme`, `e1000e`, `xhci`, `acpi`, `tpm2`) no dependen
+entre sí ni de `virtio`; dentro de `tpm2` la dirección es `crb -> commands ->
+transport`, sin ciclos. `virtio_pci` es la única pieza que depende de otro módulo de
 protocolo (`virtio`), además de `driver`. `e1000e` no depende de `kernel-net`:
 el adaptador `NetDevice` se compone en `kernel`. `lib.rs` solo declara y
 re-exporta.
@@ -226,18 +250,20 @@ solo detalla las dependencias estructurales.
 | Módulo | Tests | Cubre |
 |---|---:|---|
 | `driver` | 2 | match de identidad y validación de recursos. |
-| `pci` | 19 | BDF, entradas malformadas, clases, BARs, address legacy, capabilities (7) y BARs 64 bits/sondeo (6). |
-| `virtio` | 5 | Layouts, geometría de cola, validación, header de virtio-blk y constantes de `virtio::net`/`virtio::ninep` (estas se prueban en `kernel`). |
+| `pci` | 32 | BDF, entradas malformadas, clases, BARs, address legacy, capabilities, BARs 64 bits/sondeo y MSI-X. |
+| `virtio` | 5 | Layouts, geometría de cola, validación, header de virtio-blk y constantes de `virtio::net`/`virtio::ninep`. |
 | `virtio_pci` | 6 | Offsets/IDs legacy, features, capacidad, selección de cola, status/ISR/notify e `io_base`. |
 | `virtio_pci_modern` | 15 | Capabilities (3), features/sequencing, colas, notify, ISR, reset y device config (12). |
 | `virtio_gpu` | 46 | Layouts, encoder/decoder, errores, pitch/backing/IDs, ciclo del driver, timeout/busy, fences y mock. |
 | `virtio_input` | 13 | Evento LE/truncado, config ID/EV_BITS/devids/absinfo, features/estado, lotes SYN, repeat, drops del sink e IDs QEMU. |
-| `nvme` | 13 | Comando/completion, status, Identify Controller, cursores de cola y controlador con MMIO/DMA simulados. |
+| `nvme` | 23 | Comando/completion, status, Identify Controller, cursores de cola y controlador con MMIO/DMA simulados. |
 | `e1000e` | 17 | Layout DMA/descriptores, IDs PCI, reset/MAC/programación de rings, ownership TX, wrap TX/RX, cola llena, errores RX/TX, desbordes, link, bits de STATUS y mapeo de errores. |
-| `xhci` | 22 | TRB, cursores de anillo, controlador, HID y report parsing. |
-| `acpi` | 33 | 15 base (RSDP, cabeceras, MADT, MCFG, FADT, helpers), 10 de `dmar` y 8 de `tables`. |
+| `xhci` | 25 | TRB, cursores de anillo, controlador, HID y report parsing. |
+| `vtd` | 30 | Root/context/SLPT, passthrough, fault records, QI/IOTLB y tablas de layout. |
+| `acpi` | 65 | 15 base (RSDP, cabeceras, MADT, MCFG, FADT, helpers), 8 de `tables` (con TPM2), 10 de `dmar`, 8 de `tpm2` y 24 de `aml`. |
 | `rtc` | 8 | CMOS, BCD/binario, 12/24 h, siglo, fechas Unix y update-in-progress acotado. |
-| **Total** | **199** | Verificado con `cargo test -p kernel-drivers --offline`. |
+| `tpm2` | 12 | CRB mock (camino feliz, timeouts, localidad, registros, tamaños, bounds/fallback, TPM_RC), stub TIS y bytes wire de Startup/GetCapability/PCR_Read/PCR_Extend. |
+| **Total** | **299** | Verificado con `cargo test -p kernel-drivers --offline`. |
 
 Comandos:
 
@@ -253,9 +279,14 @@ cargo clippy -p kernel-drivers --target x86_64-unknown-none --offline -- -D warn
   interrupciones se implementan en `kernel-core`/`arch` detrás de contratos
   seguros.
 - Crates externos: solo `kernel-abi` y `kernel-core` como dependencias.
-- `alloc` y `std` fuera de tests: el crate no necesita asignación dinámica.
+- `std` fuera de tests. `alloc` está permitido para parsers/codecs acotados
+  (`acpi::aml`, `tpm2::commands`); evita asignación en bucles calientes de
+  driver cuando haya alternativa en pila.
 - `unwrap`/`expect`/`todo!`/`unimplemented!` fuera de tests; usa
-  `KernelResult`, `VirtioError` y errores tipados.
+  `KernelResult`, `TpmError`, `VirtioError` y errores tipados.
+- Lógica de hardware TPM2 (adaptador `TpmTransport` sobre `MmioMapper`, mapeo
+  de la ventana CRB, TIS real): pertenece al TCB de `kernel`; aquí solo están
+  el contrato seguro y la máquina de estados testeable con mock.
 - Programación directa de registros, doorbells, PRP/SGL o IRQ handlers: eso
   pertenece al driver real y a `kernel-core`/`arch`.
 - Composición de drivers, orden de arranque, política de dispositivos y
@@ -274,7 +305,11 @@ kernel-drivers -> kernel-abi, kernel-core
   `kernel-user` o `kernel-tools`.
 - Sin dependencias circulares entre crates; el grafo de `Cargo.toml` manda.
 - Límite blando: 600 líneas por archivo; duro: 800 (estándar 19 §2.1).
-  `src/acpi.rs` tiene 1298 líneas y sigue siendo la única infracción: la
+  `src/acpi.rs` tiene 1301 líneas y sigue siendo la única infracción: la
   división pendiente es `acpi/mod.rs` + `rsdp.rs`, `header.rs`, `madt.rs`,
   `mcfg.rs`, `fadt.rs` y `tests.rs`. Las responsabilidades nuevas ya viven en
-  `acpi/tables.rs` y `acpi/dmar.rs`; no añadas más tablas a `acpi.rs`.
+  `acpi/tables.rs`, `acpi/dmar.rs` y `acpi/tpm2.rs`; no añadas más tablas a
+  `acpi.rs`. `tpm2/commands.rs` (468), `tpm2/crb.rs` (377),
+  `tpm2/transport.rs` (150), `tpm2/mod.rs` (43) y `tpm2/tests.rs` (695) quedan
+  por debajo del límite duro; `acpi/tables.rs` (648) y `tpm2/tests.rs` (695)
+  superan ligeramente el blando al ser archivos con tests.

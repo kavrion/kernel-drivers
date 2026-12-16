@@ -76,9 +76,9 @@ Los errores son tipados (`NvmeError`: `Timeout`, `QueueFull`,
 
 ### Límites
 
-- sin MSI-X ni interrupciones: polling con presupuesto;
-- sin IOMMU: direcciones físicas directas (el kernel usa identidad/direct map
-  para el DMA);
+- el controlador base sondea con presupuesto; el kernel añade MSI-X (vector
+  0x51) e IRQ real cuando la función lo expone;
+- el crate no integra IOMMU; el kernel traduce el DMA con VT-d;
 - sin SGL, sin PRP list de más de una página y sin colas múltiples;
 - un único namespace (`NSID=1`) y solo bloques lógicos de 512 bytes;
 - una sola petición en vuelo y como máximo 64 KiB por comando;
@@ -181,7 +181,8 @@ consumir tiempo de polling.
 
 ### Límites
 
-- sin MSI-X ni IRQ: solo polling del event ring y de un TRB de interrupt IN;
+- el controlador base sondea el event ring y un TRB de interrupt IN; el kernel
+  añade MSI-X opcional (vector 0x52) con IRQ real;
 - un único teclado boot en un puerto root; sin hubs;
 - contexto de 32 o 64 B, un solo event ring segment e interrupter 0;
 - sin streams, isochronous, SGL ni IOMMU;

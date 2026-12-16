@@ -284,9 +284,10 @@ cargo clippy -p kernel-drivers --target x86_64-unknown-none --offline -- -D warn
   driver cuando haya alternativa en pila.
 - `unwrap`/`expect`/`todo!`/`unimplemented!` fuera de tests; usa
   `KernelResult`, `TpmError`, `VirtioError` y errores tipados.
-- Lógica de hardware TPM2 (adaptador `TpmTransport` sobre `MmioMapper`, mapeo
-  de la ventana CRB, TIS real): pertenece al TCB de `kernel`; aquí solo están
-  el contrato seguro y la máquina de estados testeable con mock.
+- Mapeo MMIO/nodos TPM2 (adaptador `TpmTransport` sobre `MmioMapper`, mapeo de
+  la ventana CRB, `/dev/tpm0`): pertenece al TCB de `kernel` y ya vive en
+  `kernel/src/tpm.rs`; aquí solo están el contrato seguro y la máquina de
+  estados testeable con mock (TIS real sigue diferido).
 - Programación directa de registros, doorbells, PRP/SGL o IRQ handlers: eso
   pertenece al driver real y a `kernel-core`/`arch`.
 - Composición de drivers, orden de arranque, política de dispositivos y

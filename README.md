@@ -1,8 +1,8 @@
 # kernel-drivers — drivers y hardware de kernel
 
 Contratos y drivers de hardware: bus/dispositivo/driver, PCI/PCIe,
-virtio (blk, net, 9p, input y GPU 2D), NVMe, e1000e (Intel 82574L), xHCI y
-ACPI. Sin `unsafe`, sin crates externos y con layouts ABI verificables.
+virtio (blk, net, 9p, input y GPU 2D), NVMe, e1000e (Intel 82574L), xHCI, ACPI
+y TPM2. Sin `unsafe`, sin crates externos y con layouts ABI verificables.
 
 Estado: modelo de dispositivo y PCI legacy implementados; virtio sobre
 transporte PCI legacy y moderno; **controlador NVMe real por polling** (BAR0,
@@ -11,9 +11,12 @@ admin/I/O queues, Identify, PRP, read/write/flush) listo para QEMU/OVMF;
 TX/RX, link) host-testeable y listo para el adaptador `NetDevice`;
 **controlador xHCI real por polling** (reset, command/event rings, ERST,
 DCBAA/scratchpads, slots, contextos, puertos, transferencias de control y
-teclado boot HID) listo para `qemu-xhci`/`usb-kbd`; parser DMAR (VT-d) y
-descubrimiento ACPI XSDT/RSDT host-testeables; suite de host en crecimiento. El DMA real de NVMe/e1000e se asigna en el
-kernel; `kernel-drivers` sigue sin `unsafe` y sin crates externos.
+teclado boot HID) listo para `qemu-xhci`/`usb-kbd`; parsers DMAR (VT-d) y TPM2,
+descubrimiento ACPI XSDT/RSDT y base TPM2 CRB host-testeables; el kernel añade
+MSI-X/IRQ e IOMMU a NVMe/e1000e/xHCI, integra `kernel/src/tpm.rs` (ACPI TPM2,
+PCR 16, `/dev/tpm0`) y la suite de host suma 299 tests. El DMA real de
+NVMe/e1000e se asigna en el kernel; `kernel-drivers` sigue sin `unsafe` y sin
+crates externos.
 
 | Documento | Contenido |
 |---|---|
@@ -31,6 +34,7 @@ kernel; `kernel-drivers` sigue sin `unsafe` y sin crates externos.
 | [`docs/tecnica/04-errores-tests-estado.md`](docs/tecnica/04-errores-tests-estado.md) | Errores, tests, estado y próximos pasos. |
 | [`docs/tecnica/05-virtio-gpu.md`](docs/tecnica/05-virtio-gpu.md) | Protocolo virtio-gpu 2D, codec, recursos, driver de polling, mock, límites e integración con el transporte, el DMA y `/dev/dri`. |
 | [`docs/tecnica/06-e1000e.md`](docs/tecnica/06-e1000e.md) | Intel 82574L: registros, reset, MAC, rings legacy, layout DMA, ownership, errores, límites e integración. |
+| [`docs/tecnica/07-tpm2.md`](docs/tecnica/07-tpm2.md) | TPM 2.0: ACPI `TPM2`, CRB por polling, codecs, integración en `kernel/src/tpm.rs` y límites. |
 | [`docs/estructura.md`](docs/estructura.md) | Árbol de `src/`, responsabilidades, tests y límites. |
 
 Portal de documentación: [`docs/README.md`](docs/README.md) (portal, propósito, estado y por dónde empezar).

@@ -22,10 +22,15 @@ Detalle canónico: [tecnica/03-nvme-xhci-acpi.md](../tecnica/03-nvme-xhci-acpi.m
   `dsdt_address()`), validación de firma, longitud y checksum, y helpers de
   firmas de tablas.
 - `acpi::AcpiTables`: `parse`/`from_rsdp` con un closure `Fn(u64) ->
-  Option<&[u8]>`, campos `fadt`, `dsdt`, `ssdt` (`SsdtList`) y `dmar`, más
-  `root()`, `root_kind()`, `table_count()` y `has_iommu()`. `TableRef` solo
-  guarda `address` y `length`; no hay interpretación de AML.
+  Option<&[u8]>`, campos `fadt`, `dsdt`, `ssdt` (`SsdtList`), `dmar` y `tpm2`,
+  más `root()`, `root_kind()`, `table_count()` y `has_iommu()`. `TableRef`
+  guarda `address` y `length`; el intérprete AML mínimo vive en `acpi::aml`
+  (`AmlMachine`, `\_S5`/`_CRS`/`_PRT`/`_DSM`).
 - `acpi::dmar`: `Dmar::parse`, `units()` (`DmarUnit`: `Drhd`, `Rmrr`, `Atsr`
   o `Other`), `unit_count()`, `drhd_count()` y `has_iommu()`. `Drhd`, `Rmrr`
   y `Atsr` exponen `scopes()`/`device_count()` y los campos de segmento,
-  base/flags correspondientes. Sin programación de IOMMU ni fault handling.
+  base/flags correspondientes.
+- `acpi::tpm2`: `Tpm2::parse` expone `control_address`, `start_method`
+  (`is_crb`, `is_crb_polling`), trailer de log rev >= 4 y `summary_line()`;
+  `tpm2` (CRB/codecs) y `vtd` (tablas VT-d) tienen API propia. La programación
+  de VT-d/IR y el driver TPM (`/dev/tpm0`) se integran en `kernel`.

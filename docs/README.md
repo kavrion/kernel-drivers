@@ -50,7 +50,7 @@ externos.
 | [`tecnica/04-errores-tests-estado.md`](tecnica/04-errores-tests-estado.md) | Calidad y estado | Errores, estilo, tests host, comandos y próximos pasos | Para validar un cambio o revisar deuda | Errores, Tests, Estado |
 | [`tecnica/05-virtio-gpu.md`](tecnica/05-virtio-gpu.md) | Virtio-gpu 2D | Protocolo de control, codec, recursos, driver de polling, mock, límites e integración | Para implementar o revisar el driver 2D y su wiring | Protocolo, Codec, Recursos, Driver, Integración |
 | [`tecnica/06-e1000e.md`](tecnica/06-e1000e.md) | Intel 82574L | Registros, reset, MAC, rings legacy, layout DMA, ownership, errores, límites e integración | Para implementar o revisar el NIC y su adaptador `NetDevice` | API, Layout DMA, Descriptores, Init, TX/RX, Límites |
-| [`tecnica/07-tpm2.md`](tecnica/07-tpm2.md) | TPM 2.0 | ACPI `TPM2`, transporte MMIO seguro, CRB por polling con deadline, stub TIS, codecs big-endian y límites | Para revisar o integrar TPM2 en `kernel` | ACPI TPM2, Transporte, CRB, Comandos, Límites, Integración |
+| [`tecnica/07-tpm2.md`](tecnica/07-tpm2.md) | TPM 2.0 | ACPI `TPM2`, transporte MMIO seguro, CRB por polling con deadline, stub TIS, codecs big-endian, integración actual en `kernel` y límites | Para revisar TPM2 o `kernel/src/tpm.rs` | ACPI TPM2, Transporte, CRB, Comandos, Límites, Integración |
 | [`estructura.md`](estructura.md) | Organización del crate | Árbol de `src/`, responsabilidad por archivo, mapa de módulos, dónde añadir código, tests y límites | Antes de añadir un módulo, constante o test | §2 Responsabilidad por archivo, §3 Mapa de módulos, §4 Dónde añadir código, §6 Qué no debe entrar, §7 Límites |
 | `README.md` | Portal de navegación | Inventario, tareas, módulos, contratos, tests y deuda | Para orientarse rápido | Este documento |
 
@@ -85,8 +85,8 @@ Referencias primarias fuera de `docs/`:
 | Parsear MADT, MCFG o FADT | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §ACPI | `../src/acpi.rs` (`Madt`, `Mcfg`, `Fadt`) | `acpi::tests`; `boot-smoke.sh` de forma indirecta |
 | Descubrir XSDT/RSDT, DSDT o SSDT | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §ACPI | `../src/acpi/tables.rs` (`AcpiTables`, `TableRef`, `SsdtList`) con un closure lector | `acpi::tables::tests` |
 | Parsear DMAR (VT-d) | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §DMAR | `../src/acpi/dmar.rs` (`Dmar`, `Drhd`, `Rmrr`, `Atsr`) | `acpi::dmar::tests` |
-| Parsear ACPI TPM2 o integrar TPM2 | [`tecnica/07-tpm2.md`](tecnica/07-tpm2.md) | `../src/acpi/tpm2.rs` (`Tpm2`), `../src/tpm2/` (`CrbDriver`, `TpmTransport`, codecs) | `acpi::tpm2::tests`, `tpm2::tests` |
-| Integrar el descubrimiento en `kernel` | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §Plan de integración | `kernel/src/init.rs` (fuera de este repo): `AcpiTables::parse` y log `kernel: iommu dmar units=N` | Smoke QEMU con `-device intel-iommu` |
+| Parsear ACPI TPM2 o depurar el driver TPM | [`tecnica/07-tpm2.md`](tecnica/07-tpm2.md) | `../src/acpi/tpm2.rs` (`Tpm2`), `../src/tpm2/` (`CrbDriver`, `TpmTransport`, codecs); integración en `kernel/src/tpm.rs` | `acpi::tpm2::tests`, `tpm2::tests`; `tpm-smoke.py` |
+| Integrar el descubrimiento en `kernel` | [`tecnica/03-nvme-xhci-acpi.md`](tecnica/03-nvme-xhci-acpi.md) §Plan de integración | `kernel/src/init.rs` y `kernel/src/acpi.rs` (fuera de este repo): `AcpiTables::parse`, `kernel: iommu dmar units=N` y `tpm::init` | `iommu-smoke.py`, `tpm-smoke.py` |
 | Añadir una tabla ACPI | `estructura.md` §4 y §7 | `../src/acpi/<tabla>.rs` y registro por firma en `acpi/tables.rs`; no ampliar `acpi.rs` | Tests del submódulo |
 | Escribir tests con puertos simulados | `estructura.md` §4 «Nuevos tests» | `../src/virtio_pci.rs` (`MockPortIo`) | `cargo test -p kernel-drivers --offline` |
 
@@ -105,7 +105,7 @@ Referencias primarias fuera de `docs/`:
 | `e1000e` | [`e1000e/`](../src/e1000e/) | NIC Intel 82574L por polling: reset, MAC, rings legacy, DMA, TX/RX y errores tipados | `E1000e`, `Dma`, `E1000eError`, `InitOptions`, `ServiceReport`, `RxDescriptor`, `TxDescriptor`, `pci_ids` | 17 |
 | `xhci` | [`xhci.rs`](../src/xhci.rs), [`xhci/`](../src/xhci/) | TRB, constantes, cursores de anillo, controlador por polling (reset, rings, contextos, puertos) y decodificador HID boot | `Trb`, `TrbSlot`, `Ring`, `TrbRing`, `trb_type`, `completion_code`, `XhciController`, `XhciError`, `XhciLayout`, `KeyboardInfo`, `BootKeyboard` | 22 |
 | `acpi` | [`acpi.rs`](../src/acpi.rs), [`acpi/tables.rs`](../src/acpi/tables.rs), [`acpi/dmar.rs`](../src/acpi/dmar.rs), [`acpi/tpm2.rs`](../src/acpi/tpm2.rs) | Descubrimiento XSDT/RSDT con FACP/DSDT/SSDT, parsers DMAR (DRHD/RMRR/ATSR) y TPM2, y tablas estáticas (MADT/MCFG/FADT) | `AcpiTables`, `TableRef`, `SsdtList`, `Dmar`, `DmarUnit`, `Drhd`, `Rmrr`, `Atsr`, `Tpm2`, `Tpm2LogArea`, `DeviceScope`, `Rsdp`, `TableHeader`, `Madt`, `Mcfg`, `Fadt` | 65 |
-| `tpm2` | [`tpm2/mod.rs`](../src/tpm2/mod.rs), [`tpm2/crb.rs`](../src/tpm2/crb.rs), [`tpm2/commands.rs`](../src/tpm2/commands.rs), [`tpm2/transport.rs`](../src/tpm2/transport.rs) | Base TPM 2.0 no-hardware: trait MMIO de 4 KiB, CRB por polling con deadline, stub TIS y codecs big-endian | `TpmTransport`, `TpmError`, `CrbDriver`, `TisTransport`, `PcrSelection`, `TpmDigest`, `startup_command`, `get_capability_command`, `pcr_read_command`, `pcr_extend_sha256_command`, `parse_*` | 12 |
+| `tpm2` | [`tpm2/mod.rs`](../src/tpm2/mod.rs), [`tpm2/crb.rs`](../src/tpm2/crb.rs), [`tpm2/commands.rs`](../src/tpm2/commands.rs), [`tpm2/transport.rs`](../src/tpm2/transport.rs) | Base TPM 2.0 no-hardware: trait MMIO de 4 KiB, CRB por polling con deadline, stub TIS y codecs big-endian; el kernel aporta el adaptador MMIO, el probe y `/dev/tpm0` | `TpmTransport`, `TpmError`, `CrbDriver`, `TisTransport`, `PcrSelection`, `TpmDigest`, `startup_command`, `get_capability_command`, `pcr_read_command`, `pcr_extend_sha256_command`, `parse_*` | 12 |
 | `rtc` | [`rtc.rs`](../src/rtc.rs) | Reloj CMOS y conversión a tiempo Unix | `CmosRtc`, `RtcDateTime`, `RtcError`, `RtcRegisters` | 8 |
 
 Total actual: **299 tests de host** (verificado con `cargo test -p kernel-drivers --offline`).
@@ -238,67 +238,50 @@ verifican la secuencia exacta de accesos sin ejecutar `in`/`out` reales.
 
 Límites actuales:
 
-- PCI: no hay enumeración real ni ECAM. Ya existen el walker de capabilities,
-  la decodificación de BARs de 64 bits y el contrato de config; MSI-X y el
-  acceso ECAM real siguen pendientes.
-- Virtio moderno: transporte PCI 1.0+ con capabilities, features de 64 bits,
-  una cola split por llamada y polling. Sin MSI-X, IOMMU, anillos packed ni
-  unmap automático; el `MmioMapper` real, la DMA y el probe del dispositivo
-  deben implementarse en `kernel`.
-- Virtio: split-ring (sin anillos packed), transporte PCI legacy con página
-  de features de 32 bits y transporte PCI moderno con features de 64 bits y
-  una cola por llamada. Hay constantes de virtio-blk, virtio-net y virtio-9p,
-  pero no hay virtio-mmio, virtio-fs ni notificaciones MSI-X; los drivers
-  reales de red y 9p se componen en `kernel`.
-- Virtio-gpu: solo 2D, formatos de 32bpp, un comando/fence en vuelo y polling;
-  sin 3D/virgl, cursor, blobs, EDID, interrupciones ni MMIO/DMA en el módulo.
-  El adaptador de cola, el backing DMA y `/dev/dri` se conectan desde
-  `kernel`/`kernel-gfx`.
-- Virtio-input: protocolo, config y polling listos; sin semántica rel/abs,
-  cola 1/LEDs, timer de repeat ni capa evdev de ioctls. El split-ring, DMA,
-  `EventSink` sobre `kernel_gfx::input::EventQueue`, `/dev/input/event0` y
-  `read`/`poll`/`EVIOCGNAME`/`EVIOCGBIT` se conectan desde `kernel`.
-- NVMe: controlador funcional por polling con BAR0 MMIO, admin/I/O queues,
-  Identify Controller/Namespace, PRP1/PRP2/PRP list simple, read/write/flush y
-  un namespace de 512 bytes. Sin MSI-X, IOMMU, SGL, varios namespaces ni
-  liberación de DMA.
-- e1000e: 82574L por polling con BAR0 MMIO, MAC de RAL0/RAH0, rings legacy de
-  16 B, 16 descriptores por anillo, 15 TX en vuelo, MTU 1500 y una región DMA
-  de 66 KiB. Sin IRQ/MSI-X, VLAN, offloads, EEPROM/PHY, jumbo, SGL ni varias
-  colas; el adaptador `NetDevice`, la enumeración PCI y el bus master viven
-  en `kernel` (`src/e1000e.rs`, `src/net.rs`).
-- xHCI: solo TRB, constantes y cursor de anillo; sin contextos, slots,
-  endpoints, event ring ni puertos.
-- ACPI: RSDP, cabecera, recorrido XSDT/RSDT con inventario FACP/DSDT/SSDT,
-  DMAR (DRHD/RMRR/ATSR), MADT, MCFG y FADT; AML mínimo para `\_S5`/`_CRS`/
-  `_PRT`/`_DSM` y VT-d real (`vtd.rs`). El
-  descubrimiento está listo, pero `kernel/src/init.rs` todavía no lo consume.
-- DMAR describe el IOMMU, pero no se programa: sin context tables,
-  second-level translation, fault queues ni IOTLB. Es el siguiente bloque F5.
-- No hay DMA/IOMMU real ni validación de descriptores de hardware.
+- PCI: direcciones, clases, BARs, contrato de config space, transporte legacy
+  `0xCF8/0xCFC` y MSI-X (`pci/msix.rs`); la enumeración completa del bus y ECAM
+  sobre `MCFG` siguen pendientes.
+- Virtio: split-ring, transporte PCI legacy y moderno, virtio-blk/net/9p y
+  protocolos gpu/input; sin anillos packed, virtio-mmio, virtio-fs ni
+  notificaciones MSI-X. Los drivers reales de red/9p y el glue de GPU/input
+  viven en `kernel`.
+- Virtio-gpu/input: protocolos, codecs, bookkeeping, polling y mock en este
+  crate; 2D gpu sin 3D/virgl, cursor, blobs ni EDID. El adaptador de cola, DMA,
+  `/dev/dri`, evdev `/dev/input/event0` y los ioctls se conectan desde `kernel`
+  y `kernel-gfx`.
+- NVMe: controlador por polling con BAR0 MMIO, admin/I/O queues, Identify,
+  PRP1/PRP2/PRP list, read/write/flush; el kernel añade MSI-X (vector 0x51) e
+  IOMMU. Sin SGL, varios namespaces ni liberación de DMA.
+- e1000e: 82574L con BAR0 MMIO, MAC, rings legacy, DMA y polling; el kernel
+  añade MSI-X (vector 0x50), IRQ, adaptador `NetDevice` y smoke. Sin VLAN,
+  offloads, EEPROM/PHY, jumbo ni varias colas.
+- xHCI: controlador completo por polling (rings, contextos, slots, puertos,
+  teclado boot HID); el kernel añade MSI-X (vector 0x52) e IRQ. Sin hubs,
+  streams ni hot-plug.
+- ACPI/TPM2: RSDP/XSDT/RSDT, FACP/DSDT/SSDT, DMAR (DRHD/RMRR/ATSR), MADT,
+  MCFG, FADT, tabla `TPM2`, AML mínimo (`\_S5`/`_CRS`/`_PRT`/`_DSM`) y VT-d real
+  (`vtd.rs`, dominio identidad, IR, dominios por BDF y fault records). El kernel
+  consume el inventario, programa el IOMMU y ejecuta el driver TPM2 CRB
+  (`kernel/src/tpm.rs`); faltan ATS/aislamiento DMA estricto, ampliación AML y
+  TPM 1.2/TIS/log de eventos.
 - `src/acpi.rs` tiene 1298 líneas y supera el límite duro de 800; debe dividirse
   en `acpi/` (`rsdp`, `header`, `madt`, `mcfg`, `fadt`, `tests`). Las
-  responsabilidades nuevas ya están en `acpi/tables.rs` y `acpi/dmar.rs`.
+  responsabilidades nuevas ya están en `acpi/tables.rs`, `acpi/dmar.rs`,
+  `acpi/tpm2.rs` y `acpi/aml.rs`.
 
-Deuda y próximos pasos coherentes con F3:
+Deuda y próximos pasos coherentes con F5/F6:
 
-1. Enumeración PCI real con `LegacyPciConfig`, decodificación de BARs/MSI-X y
-   ECAM sobre `PhysAddr` a partir de `MCFG`.
-2. Virtio moderno (features de 64 bits, capability-based), virtio-mmio y
-   negociación de features; integración de `LegacyVirtioPci` con
-   `VirtioDevice`.
-3. Completar `virtio::net` si el driver de `kernel` necesita más features o
-   layouts; el driver real (colas, DMA, polling) no vive en este crate.
-4. Virtio-fs para el camino de filesystem de host; `virtio::ninep` ya tiene
-   constantes y el driver legacy real vive en `kernel/src/virtio_9p.rs`.
-5. NVMe: MSI-X/interrupciones, IOMMU, SGL, varios namespaces y varios comandos
-   en vuelo; el camino de polling está integrado.
-6. xHCI real: contextos, slots, endpoints, event ring y puertos.
-7. Integrar `AcpiTables`/`Dmar` en `kernel/src/init.rs` y añadir
-   `-device intel-iommu` al smoke QEMU; log `kernel: iommu dmar units=N`.
-8. F5/hardware: mapear DRHD, context tables, translation, fault queues e
-   invalidación IOTLB; después, DMA coherente/streaming y fuzzing.
-9. Un intérprete AML mínimo, si hace falta, extraído a `libs/acpi-aml/`.
+1. Enumeración PCI real con `LegacyPciConfig` y ECAM (`MCFG`) sobre `PhysAddr`.
+2. Virtio moderno integrado con `VirtioDevice`; virtio-mmio y virtio-fs;
+   negociación de features y liberación de DMA en `kernel`.
+3. NVMe: SGL, varios namespaces, varios comandos en vuelo y liberación de DMA.
+4. xHCI: hubs, varios dispositivos, hot-plug y liberación de DMA.
+5. ACPI/AML: Embedded Controller, power resources, `_PRT` completo y reserva de
+   regiones; ATS/PRI, aislamiento DMA estricto y RMRR efectivo en VT-d.
+6. TPM2: TIS (start method 6), TPM 1.2, `/dev/tpmrm0`, log TCG2/`tpm_event_log`,
+   sellado/atestación y hardware real.
+7. Fuzzing de descriptores/rings y pruebas QEMU adicionales de virtio/NVMe/
+   e1000e/xHCI/TPM.
 
 ## Documentos relacionados y mantenimiento
 

@@ -18,7 +18,7 @@ Detalle canónico: [tecnica/04-errores-tests-estado.md](tecnica/04-errores-tests
 - AML mínimo en `src/acpi/aml.rs`: namespace, `Name`/`Scope`/`Device`/`Method`,
   `Package`/`Buffer`/integers, evaluador acotado y `\_S5`; el kernel hace
   poweroff ACPI (`reboot(2)` y builtin `poweroff`) y el smoke AML lo verifica.
-- 279 tests host y clippy limpio.
+- 299 tests host y clippy limpio.
 
 ## Estado
 
@@ -58,45 +58,45 @@ Detalle canónico: [tecnica/04-errores-tests-estado.md](tecnica/04-errores-tests
 - xHCI: TRB, cursores de anillo (`Ring`/`TrbRing`), controlador completo por
   polling (reset, command/event rings, ERST, DCBAA y scratchpads, Enable
   Slot/Address Device/Evaluate Context/Configure Endpoint, transferencias de
-  control, puerto root y teclado boot HID de 8 B). Sin MSI-X/IRQ, un solo
-  teclado, sin hubs/streams/isochronous.
-- ACPI: RSDP v1/v2, cabecera de tabla, recorrido acotado XSDT/RSDT,
-  inventario FACP/DSDT/SSDT (`AcpiTables`), MADT, MCFG, FADT y DMAR (VT-d) con
-  DRHD/RMRR/ATSR y device scopes, todo host-testeable. Intérprete AML mínimo
-  (`acpi/aml.rs`) para `\_S5`, `_CRS`, `_PRT` y `_DSM`; remapping VT-d real
-  (`src/vtd.rs` + `kernel/src/iommu.rs`) con dominio identidad, fault records e
-  invalidación IOTLB. Sin interrupt remapping, ATS ni dominios por dispositivo.
+  control, puerto root y teclado boot HID de 8 B). El kernel añade MSI-X
+  (vector 0x52) e IRQ real; un solo teclado, sin hubs/streams/isochronous.
+- ACPI/TPM2: RSDP v1/v2, cabecera de tabla, recorrido acotado XSDT/RSDT,
+  inventario FACP/DSDT/SSDT (`AcpiTables`), MADT, MCFG, FADT, DMAR (VT-d) con
+  DRHD/RMRR/ATSR y device scopes, y tabla `TPM2`, todo host-testeable.
+  Intérprete AML mínimo (`acpi/aml.rs`) para `\_S5`, `_CRS`, `_PRT` y `_DSM`;
+  VT-d real (`src/vtd.rs` + `kernel/src/iommu.rs`) con dominio identidad,
+  interrupt remapping, dominios por BDF, fault records e invalidación IOTLB. Sin
+  ATS ni aislamiento DMA estricto. La base TPM2 (`src/tpm2/`) se integra en
+  `kernel/src/tpm.rs` con CRB polling, PCR 16 y `/dev/tpm0`.
 - El controlador NVMe usa MMIO y DMA reales a través de `MmioAccess` y
-  `NvmeDma`; el kernel aporta `MmioRegion`/`DmaBuffer` y el IOMMU traduce su
-  DMA. Siguen pendientes MSI-X/interrupciones, SGL y varios namespaces.
-- La suite de host suma 254 tests: incluye ACPI XSDT/RSDT, FADT/DSDT, DMAR,
-  los bloques xHCI/e1000e, 30 de VT-d/IR, 13 de MSI-X, 22 de AML y los nuevos NVMe/xHCI MSI-X.
+  `NvmeDma`; el kernel aporta `MmioRegion`/`DmaBuffer`, MSI-X (vector 0x51) e
+  IOMMU. Siguen pendientes SGL, varios namespaces y liberación de DMA.
+- La suite de host suma 299 tests: incluye ACPI XSDT/RSDT, FADT/DSDT, DMAR y
+  TPM2, los bloques xHCI/e1000e, 30 de VT-d/IR, 13 de MSI-X, 22 de AML y los
+  NVMe/xHCI MSI-X.
   `src/acpi.rs` (1298 líneas) sigue pendiente de dividir según `estructura.md`;
   las responsabilidades nuevas viven en `acpi/tables.rs` y `acpi/dmar.rs`.
 
 ## Próximos pasos
 
 1. Enumerar el bus PCI con `LegacyPciConfig` y añadir ECAM (`MCFG`) sobre
-   `PhysAddr`; MSI-X ya está implementado y e1000e lo usa.
-2. Completar virtio-pci: virtio-mmio, MSI-X/IOMMU y notificaciones con colas
-   reales; integrar `LegacyVirtioPci` y `ModernVirtioPci` con `VirtioDevice`.
-   Los protocolos `virtio::net` y `virtio::ninep` ya existen; el `MmioMapper`
-   real, la DMA y los drivers de red/9p son de `kernel`.
-3. Integrar `VirtioGpu2D` con el transporte moderno: adaptar `GpuQueue` a la
-   cola de control 0, mapear backing DMA, exponer `/dev/dri` y conectar
-   transfer/flush/set_scanout con `kernel-gfx`.
-4. Integrar virtio-input: adaptar `EventQueue` a la split-ring, implementar
-   `EventSink` sobre `kernel-gfx::input::EventQueue`, registrar
-   `/dev/input/event0` y añadir `read`/`poll`/`EVIOCGNAME`/`EVIOCGBIT`.
-5. NVMe: MSI-X/interrupciones, SGL, más namespaces y flush de cola múltiple;
-   el camino de polling y el DMA traducido por IOMMU ya están integrados.
-6. e1000e integrado en `kernel` (F5): enumeración `8086:10d3`, memory +
-   bus master, BAR0, 17 frames DMA, `NetDevice` y smoke
-   `-device e1000e,netdev=n0`; virtio-net sigue teniendo prioridad.
-7. Ampliar xHCI: MSI-X/IRQ, hubs, varios dispositivos y hot-plug; hoy el
-   controlador cubre un teclado boot en un puerto root.
-8. Interrupt remapping VT-d y dominios por dispositivo; el passthrough
-   identidad ya está activo.
+   `PhysAddr`; MSI-X ya está implementado y lo usan e1000e/NVMe/xHCI.
+2. Completar virtio-pci: virtio-mmio y virtio-fs; integrar `LegacyVirtioPci` y
+   `ModernVirtioPci` con `VirtioDevice`. Los protocolos `virtio::net` y
+   `virtio::ninep` ya existen; el `MmioMapper` real, la DMA y los drivers de
+   red/9p son de `kernel`.
+3. `VirtioGpu2D` y virtio-input ya están integrados con el kernel; quedan
+   virtio-gpu sin 3D/virgl/cursor/blobs y virtio-input sin hubs/LEDs/repeat en
+   el módulo.
+4. NVMe: SGL, más namespaces, varios comandos en vuelo y liberación de DMA.
+5. e1000e integrado en `kernel` (F5) con MSI-X (0x50), IRQ y `NetDevice`;
+   virtio-net sigue teniendo prioridad.
+6. Ampliar xHCI: hubs, varios dispositivos y hot-plug; el kernel ya usa MSI-X
+   (0x52) e IRQ sobre un teclado boot en un puerto root.
+7. ATS/PRI y aislamiento DMA estricto por dispositivo en VT-d; el passthrough
+   identidad, interrupt remapping y dominios por BDF ya están activos.
+8. TPM2: TIS/TPM 1.2, `/dev/tpmrm0`, log TCG2/`tpm_event_log` y sellado;
+   CRB, PCR 16 y `/dev/tpm0` ya están integrados en `kernel`.
 9. Extraer el intérprete AML a una librería propia cuando crezca (`_PRT`
    completo, Embedded Controller, power resources).
 11. Tests de fuzz para descriptores/rings y pruebas QEMU de virtio/NVMe/e1000e/

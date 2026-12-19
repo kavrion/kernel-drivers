@@ -15,6 +15,9 @@ use crate::driver::Class;
 
 pub mod bar;
 pub mod capability;
+pub mod ecam;
+pub mod enumerate;
+pub mod msi;
 pub mod msix;
 
 #[cfg(test)]
@@ -24,6 +27,19 @@ pub use bar::{BAR_COUNT, read_bar, read_bars};
 pub use capability::{
     CAP_ID_MSIX, CAP_ID_VENDOR_SPECIFIC, CAPABILITY_POINTER, CapabilityWalker, FIRST_CAPABILITY,
     MAX_CAPABILITIES, PciCapability, STATUS_CAPABILITY_LIST, STATUS_REGISTER, find_capability,
+};
+pub use ecam::{
+    ECAM_BASE_ALIGNMENT, ECAM_BUS_BYTES, ECAM_BUS_SHIFT, ECAM_DEVICE_SHIFT, ECAM_FUNCTION_SHIFT,
+    EcamConfig, EcamRegion,
+};
+pub use enumerate::{
+    BAR_ASSIGN_32_MAX, BAR_ASSIGN_64_MAX, HeaderType, MAX_PCI_DEVICES, PCI_COMMAND_BUS_MASTER,
+    PCI_COMMAND_IO, PCI_COMMAND_MEMORY, PciBridge, PciDevice, PciEnumerator, PciInventory,
+    PciScanConfig, assign_bar, assign_bars, disable_decode, enable_decode,
+};
+pub use msi::{
+    MSI_MASK, MSI_MESSAGE_ADDRESS, MSI_MESSAGE_CONTROL, MSI_MESSAGE_DATA, MSI_PENDING,
+    MsiCapability, VectorAllocator,
 };
 pub use msix::{
     CAP_ID_MSI, MSIX_ENTRY_SIZE, MSIX_MAX_VECTORS, MSIX_VECTOR_MASK, MsixCapability, MsixEntry,

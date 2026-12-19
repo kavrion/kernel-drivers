@@ -314,3 +314,27 @@ kernel-drivers -> kernel-abi, kernel-core
   `tpm2/transport.rs` (150), `tpm2/mod.rs` (43) y `tpm2/tests.rs` (695) quedan
   por debajo del límite duro; `acpi/tables.rs` (648) y `tpm2/tests.rs` (695)
   superan ligeramente el blando al ser archivos con tests.
+
+## 8. Módulos de hardware P0 (2026-12-19)
+
+Añadidos en el cierre P0 de hardware; todos con tests host y sin `unsafe`:
+
+| Módulo | Archivos | Responsabilidad |
+|---|---|---|
+| `pci::ecam` | `src/pci/ecam.rs` | Ventanas `MCFG`, `EcamRegion` y transporte `EcamConfig` de configuración extendida (4 KiB). |
+| `pci::enumerate` | `src/pci/enumerate.rs` | Enumeración recursiva de buses, puentes/root ports, multifunción, cabeceras tipo 1, ventanas de puente y reasignación de BARs 32/64 bits. |
+| `pci::msi` | `src/pci/msi.rs` | Capability MSI, programación, máscara por vector y `VectorAllocator`. |
+| `acpi::irq` | `src/acpi/irq.rs` | `MadtRouting` (I/O APIC + ISO), `_PRT` de AML, rutas INTx y programación de `IoApic`. |
+| `acpi::ec` | `src/acpi/ec.rs` | Protocolo del Embedded Controller por puertos `0x62/0x66` with timeouts acotados. |
+| `acpi::power` | `src/acpi/power.rs` | Campos de energía del FADT, PM1 status/enable/SCI, batería, AC, brillo, thermal, cpufreq, cpuidle y LID. |
+| `ahci` | `src/ahci/{mod,regs,controller,tests}.rs` | Controlador AHCI/SATA por polling: reset, IDENTIFY, READ/WRITE DMA EXT, PRDT y FLUSH CACHE EXT. |
+| `i8042` | `src/i8042.rs` | Controlador PS/2, scancode set 1, teclado y ratón 3/4 bytes. |
+| `firmware` | `src/firmware.rs` | Cargador de firmware: validación, rutas Linux, uevent, sysfs fallback, estados y timeouts. |
+| `usb` | `src/usb/{mod,descriptors,hid,storage,hub,cdc}.rs` | Descriptores USB, parser/decoder HID completo, BOT/SCSI, hubs y CDC-ECM/NCM. |
+| `hda` | `src/hda/{mod,regs,codec,controller,tests}.rs` | Controlador HDA: CORB/RIRB, verbos, enumeración de codecs y stream PCM de salida. |
+| `r8169` | `src/r8169.rs` | NIC Realtek RTL8168/8111 mínima por polling con anillos TX/RX. |
+| `nic` | `src/nic.rs` | Clasificación de NICs cableadas y Wi-Fi por PCI ID y alcance implementado. |
+| `nvme::sgl` | `src/nvme/sgl.rs` | Codec de descriptores SGL de 16 bytes (data block, bit bucket, segment). |
+
+Total vigente: 395 tests de host; matriz de equipos y política de no soportados
+en [`hardware-soportado.md`](hardware-soportado.md).

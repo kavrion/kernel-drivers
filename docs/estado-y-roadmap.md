@@ -101,3 +101,20 @@ Detalle canónico: [tecnica/04-errores-tests-estado.md](tecnica/04-errores-tests
    completo, Embedded Controller, power resources).
 11. Tests de fuzz para descriptores/rings y pruebas QEMU de virtio/NVMe/e1000e/
     xHCI.
+
+## Cierre P0 hardware (2026-12-19)
+
+Añadidos y probados en host (395 tests en `kernel-drivers`): PCIe ECAM desde
+MCFG (`pci/ecam.rs`), enumeración recursiva con puentes/multifunción y
+reasignación de BARs 32/64 bits (`pci/enumerate.rs`), MSI y asignador de
+vectores (`pci/msi.rs`), enrutado ACPI/I/O APIC/`_PRT` (`acpi/irq.rs`), EC
+ACPI (`acpi/ec.rs`), tablas de energía/batería/brillo/thermal/cpufreq/idle
+(`acpi/power.rs`), alarmas RTC (`rtc.rs`), AHCI/SATA (`ahci/`), i8042/PS2
+(`i8042.rs`), firmware loader con uevent/sysfs (`firmware.rs`), descriptores
+USB/HID/BOT/hub/CDC (`usb/`), HDA básico con reproducción PCM (`hda/`),
+r8169 mínimo (`r8169.rs`) y tablas NIC/Wi-Fi (`nic.rs`), más codec SGL NVMe
+(`nvme/sgl.rs`). `kernel/src/acpi.rs` expone `PciAccess` (ECAM perezoso,
+fallback legacy) y `nvme`/`e1000e`/`xhci`/`iommu` enumeran toda la jerarquía
+PCI. La matriz mínima de equipos, la política de no soportados y el cableado
+pendiente en `kernel/src/init.rs` están en
+[`hardware-soportado.md`](hardware-soportado.md).

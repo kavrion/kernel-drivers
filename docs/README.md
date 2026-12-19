@@ -108,7 +108,7 @@ Referencias primarias fuera de `docs/`:
 | `tpm2` | [`tpm2/mod.rs`](../src/tpm2/mod.rs), [`tpm2/crb.rs`](../src/tpm2/crb.rs), [`tpm2/commands.rs`](../src/tpm2/commands.rs), [`tpm2/transport.rs`](../src/tpm2/transport.rs) | Base TPM 2.0 no-hardware: trait MMIO de 4 KiB, CRB por polling con deadline, stub TIS y codecs big-endian; el kernel aporta el adaptador MMIO, el probe y `/dev/tpm0` | `TpmTransport`, `TpmError`, `CrbDriver`, `TisTransport`, `PcrSelection`, `TpmDigest`, `startup_command`, `get_capability_command`, `pcr_read_command`, `pcr_extend_sha256_command`, `parse_*` | 12 |
 | `rtc` | [`rtc.rs`](../src/rtc.rs) | Reloj CMOS y conversión a tiempo Unix | `CmosRtc`, `RtcDateTime`, `RtcError`, `RtcRegisters` | 8 |
 
-Total actual: **299 tests de host** (verificado con `cargo test -p kernel-drivers --offline`).
+Total actual: **395 tests de host** (verificado con `cargo test -p kernel-drivers --offline`). Incluye los módulos de hardware físico añadidos el 2026-12-19: `ahci`, `firmware`, `hda`, `i8042`, `nic`, `nvme::sgl`, `r8169`, `usb`, `pci::ecam/enumerate/msi` y `acpi::{ec,irq,power}`; matriz de equipos y alcance en [`hardware-soportado.md`](hardware-soportado.md).
 
 ## Contratos con el kernel y reglas de dependencia
 

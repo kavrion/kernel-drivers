@@ -16,7 +16,7 @@ Volver al [índice](../tecnica.md).
 
 ## 2. Tests de host
 
-La suite cubre 299 tests:
+La suite cubre 395 tests:
 
 - PCI: parseo/formato BDF, entradas malformadas, clases, BARs, codificación
   del address legacy con bit de enable/truncación, rechazo de offsets o
@@ -74,6 +74,9 @@ La suite cubre 299 tests:
   de estado, Identify Controller de 4096 bytes, cursores de cola.
 - xHCI: TRB de 16 bytes, offsets, tipo/ciclo, anillo con vuelta de ciclo.
 - Driver: match de identidad y validación de recursos.
+- Hardware P0 (2026-12-19): PCIe ECAM, enumeración recursiva/BARs, MSI,
+  ACPI IRQ/EC/power, AHCI/SATA, i8042/PS2, firmware, USB/HID/BOT/hub/CDC, HDA,
+  r8169, NICs y codec SGL NVMe.
 
 Comandos:
 
@@ -83,7 +86,7 @@ cargo check -p kernel-drivers --target x86_64-unknown-none --offline
 cargo clippy -p kernel-drivers --target x86_64-unknown-none --offline -- -D warnings
 ```
 
-Resultado esperado: 299 tests OK, `check` y `clippy` limpios (los avisos de
+Resultado esperado: 395 tests OK, `check` y `clippy` limpios (los avisos de
 workspace sobre dependencias no usadas provienen del `Cargo.toml` raíz, que no
 se modifica desde esta crate).
 
@@ -96,43 +99,53 @@ parser mantiene sus tests en `<tabla>_tests.rs` para no acercarse al límite.
 ## 3. Estado y próximos pasos
 
 Implementado: modelo de dispositivo y `PortIo`, PCI BDF/clases/BARs/contrato
-config, walker de capabilities, BARs de 64 bits, transporte PCI legacy
-`0xCF8/0xCFC`, virtio split-ring y validación de cola, protocolos virtio-blk,
-virtio-net y virtio-9p (constantes y layouts), transporte virtio PCI legacy
-sobre `PortIo`, transporte virtio PCI moderno (features de 64 bits, una cola
-split, notify/ISR/device config), ABI NVMe, controlador NVMe por polling,
-controlador e1000e/82574L por polling (reset, MAC, legacy rings, TX/RX,
-errores), TRB y cursor de anillo xHCI, RSDP/cabecera ACPI, recorrido XSDT/RSDT
-con inventario FACP/DSDT/SSDT, DMAR (DRHD/RMRR/ATSR) y TPM2 (trailer de log
-rev >= 4), MADT, MCFG y FADT con checksum, el bloque virtio-gpu (protocolo,
-codec, bookkeeping y driver de polling), el bloque virtio-input (codec LE,
-config, features, polling, sink y mock) y la base TPM2 (transporte MMIO seguro,
-CRB por polling con deadline, stub TIS honesto y codecs big-endian de Startup,
-GetCapability, PCR_Read y PCR_Extend SHA-256). Los drivers reales de virtio-net y virtio-9p y sus tests de layout viven
-en `kernel`; el adaptador `NetDevice` de e1000e, la enumeración PCI, el bus
-master y el smoke QEMU están integrados en `kernel`/`kernel-tests`
+config, walker de capabilities, BARs de 64 bits, ECAM y enumeración recursiva
+de PCIe, MSI/MSI-X, transporte PCI legacy `0xCF8/0xCFC`, virtio split-ring y
+validación de cola, protocolos virtio-blk, virtio-net y virtio-9p (constantes y
+layouts), transporte virtio PCI legacy sobre `PortIo`, transporte virtio PCI
+moderno (features de 64 bits, una cola split, notify/ISR/device config), ABI
+NVMe, controlador NVMe por polling, controlador e1000e/82574L por polling
+(reset, MAC, legacy rings, TX/RX, errores), AHCI/SATA, i8042/PS2, HDA, r8169,
+firmware, USB/HID/BOT/hub/CDC, TRB y cursor de anillo xHCI, RSDP/cabecera ACPI,
+recorrido XSDT/RSDT con inventario FACP/DSDT/SSDT, DMAR (DRHD/RMRR/ATSR) y TPM2
+(trailer de log rev >= 4), MADT, MCFG y FADT con checksum, ACPI IRQ/EC/power,
+AML mínimo, el bloque virtio-gpu (protocolo, codec, bookkeeping y driver de
+polling), el bloque virtio-input (codec LE, config, features, polling, sink y
+mock) y la base TPM2 (transporte MMIO seguro, CRB por polling con deadline,
+stub TIS honesto y codecs big-endian de Startup, GetCapability, PCR_Read y
+PCR_Extend SHA-256). Los drivers reales de virtio-net y virtio-9p y sus tests
+de layout viven en `kernel`; el adaptador `NetDevice` de e1000e, la enumeración
+PCI, el bus master y el smoke QEMU están integrados en `kernel`/`kernel-tests`
 (`src/e1000e.rs`, `src/net.rs`, `qemu/e1000e-smoke.py`). La integración F5
 corrigió `STATUS.LU` (bit 1) y la base `TDBAL0/TDBAH0` (`dma.phys + 0x100`). La
 integración de `VirtioGpu2D` con el transporte moderno, el backing DMA y
 `/dev/dri`, y el glue de virtio-input (split-ring, DMA, `/dev/input/event0`,
-`read`/`poll`/`EVIOCGNAME`/`EVIOCGBIT`) quedan para `kernel`/`kernel-gfx`.
+`read`/`poll`/`EVIOCGNAME`/`EVIOCGBIT`) viven en `kernel`/`kernel-gfx`; AHCI y
+PS/2/i8042 ya están integrados como fallback en `kernel` (`src/ahci.rs`,
+`src/input/ps2.rs`).
 
 Pendiente:
 
-1. Enumeración PCI real, ECAM (`MCFG`) y MSI-X; los BARs y las capabilities ya
-   están cubiertos.
+1. Cablear INTx/IOAPIC (`acpi/irq.rs`) en `kernel` para dispositivos sin
+   MSI/MSI-X; ECAM, enumeración, MSI y MSI-X ya están implementados.
 2. Virtio-mmio, MSI-X/IOMMU y notificaciones con colas reales; integrar
-   `LegacyVirtioPci` y `ModernVirtioPci` con `VirtioDevice`. Los protocolos
-   `virtio::net` y `virtio::ninep` ya existen, pero sus drivers reales están en
-   `kernel`; virtio-fs sigue pendiente.
-3. Virtio-input: cola 0 real, rellenado/reciclado DMA, `EventSink` sobre
-   `kernel-gfx`, registro de `/dev/input/event0` y ioctls `EVIOCGNAME`/
-   `EVIOCGBIT`; opcionalmente cola 1/LEDs y timer de repeat.
-4. NVMe: PRP/SGL, doorbells, admin queue, namespaces.
-5. xHCI: contextos, slots, endpoints, event ring y puertos.
-6. Integrar `AcpiTables`/`Dmar` en `kernel/src/init.rs` y añadir el smoke
-   `-device intel-iommu`; el parser ya está host-testeado.
-7. F5/hardware: mapear DRHD, context tables, translation, fault queues e
-   invalidación IOTLB; después, DMA coherente/streaming y fuzzing.
-8. ACPICA o intérprete AML mínimo en `libs/acpi-aml/`.
-9. Fuzzing de descriptores/rings y pruebas en QEMU (virtio, NVMe, xHCI).
+   `LegacyVirtioPci` y `ModernVirtioPci` con `VirtioDevice`; virtio-fs sigue
+   pendiente. Los drivers reales de red/9p están en `kernel`.
+3. Virtio-input: cola 1/LEDs y timer de repeat; la cola 0, DMA, evdev
+   `/dev/input/event0` y los ioctls ya están integrados en `kernel`.
+4. NVMe: cablear el codec SGL en la ruta viva, varios namespaces, varios
+   comandos en vuelo y liberación de DMA; controlador, MSI-X e IOMMU ya están.
+5. xHCI: hubs, varios dispositivos, hot-plug y liberación de DMA; el
+   controlador y el teclado boot con MSI-X/IRQ ya están integrados.
+6. AHCI: varios puertos, NCQ y hotplug; PS/2: extensiones del protocolo y
+   hotplug.
+7. HDA/firmware/r8169/energía: adaptadores en `kernel` (`/dev/snd/*`,
+   `/lib/firmware`+sysfs, probe PCI/`NetDevice`, SCI/sysfs/input).
+8. VT-d: ATS/PRI, aislamiento DMA estricto y RMRR efectivo; el passthrough,
+   interrupt remapping, dominios por BDF y fault records ya están activos.
+9. TPM2: TIS (start method 6), TPM 1.2, `/dev/tpmrm0`, log TCG2/`tpm_event_log`,
+   sellado/atestación; CRB, PCR 16 y `/dev/tpm0` ya están integrados.
+10. ACPICA o ampliación del intérprete AML (`_PRT` completo, Embedded
+    Controller, power resources).
+11. Fuzzing de descriptores/rings, pruebas QEMU adicionales de virtio/NVMe/
+    xHCI/e1000e/TPM y validación en hardware físico.

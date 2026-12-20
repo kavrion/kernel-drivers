@@ -263,7 +263,7 @@ solo detalla las dependencias estructurales.
 | `acpi` | 65 | 15 base (RSDP, cabeceras, MADT, MCFG, FADT, helpers), 8 de `tables` (con TPM2), 10 de `dmar`, 8 de `tpm2` y 24 de `aml`. |
 | `rtc` | 8 | CMOS, BCD/binario, 12/24 h, siglo, fechas Unix y update-in-progress acotado. |
 | `tpm2` | 12 | CRB mock (camino feliz, timeouts, localidad, registros, tamaños, bounds/fallback, TPM_RC), stub TIS y bytes wire de Startup/GetCapability/PCR_Read/PCR_Extend. |
-| **Total** | **299** | Verificado con `cargo test -p kernel-drivers --offline`. |
+| **Total** | **395** | Verificado con `cargo test -p kernel-drivers --offline`. |
 
 Comandos:
 

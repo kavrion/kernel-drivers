@@ -24,7 +24,7 @@ Rutas de lectura recomendadas:
 |---|---|
 | Consumir un contrato desde `kernel` | [`interfaz/driver-y-pci.md`](interfaz/driver-y-pci.md) → `tecnica/01-modelo-y-pci.md` a `tecnica/03-nvme-xhci-acpi.md` → el módulo de `../src/` |
 | Añadir un driver o un transporte | `estructura.md` §4 → `tecnica/01-modelo-y-pci.md`/`tecnica/02-virtio.md` → tests del módulo |
-| Implementar PCI real | `tecnica/01-modelo-y-pci.md` §PCI/PCIe → `../src/pci.rs` y `../src/acpi.rs` |
+| Implementar PCI real | `tecnica/01-modelo-y-pci.md` §PCI/PCIe → `../src/pci/{ecam,enumerate,msi}.rs`, `../src/pci.rs` y `../src/acpi.rs` |
 | Revisar deuda y límites | `tecnica/04-errores-tests-estado.md` → `estructura.md` §6-§7 |
 
 Convenciones: documentación en español; identificadores y comentarios técnicos
@@ -41,6 +41,7 @@ externos.
 | [`interfaz/virtio.md`](interfaz/virtio.md) | API de virtio | virtio, virtio-input, transportes PCI legacy/moderno y virtio-gpu | Para consultar la API de virtio | `virtio`, `virtio_input`, `virtio_pci`, `virtio_pci_modern`, `virtio_gpu` |
 | [`interfaz/nvme-xhci-acpi.md`](interfaz/nvme-xhci-acpi.md) | API de NVMe, xHCI y ACPI | Comandos/colas, TRB y parsers ACPI | Para consultar la API de esos módulos | `nvme`, `xhci`, `acpi` |
 | [`interfaz/e1000e.md`](interfaz/e1000e.md) | API de e1000e | NIC 82574L, adaptador `NetDevice` integrado, selección frente a virtio-net y smoke | Para revisar la integración del NIC en `kernel` | `e1000e` |
+| [`hardware-soportado.md`](hardware-soportado.md) | Matriz de hardware soportado | Equipos de referencia, estado de integración por bloque, política de no soportados e integración pendiente | Para decidir alcance de hardware | Matriz, Estado, Política, Integración pendiente |
 | [`estado-y-roadmap.md`](estado-y-roadmap.md) | Estado y deuda | Estado por subsistema, tests y próximos pasos | Para revisar cobertura y deuda | Estado, Próximos pasos |
 | [`build-y-testing.md`](build-y-testing.md) | Verificación | Comandos de test, check y clippy | Antes de validar un cambio | Cómo probar |
 | [`tecnica.md`](tecnica.md) | Índice técnico | Tabla de dominios y regla de lectura | Para elegir el documento de detalle | Documentos, Regla de lectura |
@@ -71,7 +72,7 @@ Referencias primarias fuera de `docs/`:
 | Decodificar un BAR de 64 bits | [`tecnica/01-modelo-y-pci.md`](tecnica/01-modelo-y-pci.md) §BARs | `../src/pci/bar.rs` (`read_bar`, `read_bars`) | `pci::bar::tests` |
 | Abrir un virtio-pci moderno | [`tecnica/02-virtio.md`](tecnica/02-virtio.md) §transporte moderno | `../src/virtio_pci_modern.rs` (`ModernVirtioPci`, `VirtioPciCaps`, `SplitQueue`) | `virtio_pci_modern::tests` y `caps::tests` |
 | Mapear una ventana MMIO | [`tecnica/02-virtio.md`](tecnica/02-virtio.md) §glue | `kernel-core` (`mmio::MmioRegion`, `MmioMapper`) | `kernel-core` `mmio::tests` |
-| Implementar ECAM | [`tecnica/01-modelo-y-pci.md`](tecnica/01-modelo-y-pci.md) §PCI/PCIe; [`tecnica/04-errores-tests-estado.md`](tecnica/04-errores-tests-estado.md) §estado | `../src/pci.rs` (`PciConfig`), `../src/acpi.rs` (`Mcfg`) | `pci::tests`, `acpi::tests`; pendiente de driver real |
+| Implementar ECAM o enumeración PCI | [`tecnica/01-modelo-y-pci.md`](tecnica/01-modelo-y-pci.md) §PCI/PCIe; [`hardware-soportado.md`](hardware-soportado.md) | `../src/pci/ecam.rs`, `../src/pci/enumerate.rs`, `../src/pci.rs` (`PciConfig`), `../src/acpi.rs` (`Mcfg`) | `pci::ecam::tests`, `pci::enumerate::tests`, `acpi::tests`; `kernel/src/acpi.rs` (`PciAccess`) |
 | Construir o validar una virtqueue | [`tecnica/02-virtio.md`](tecnica/02-virtio.md) §split-ring | `../src/virtio.rs` (`VirtioQueue`, `QueueLayout`, `VirtioError`) | `virtio::tests` |
 | Añadir un dispositivo virtio | [`tecnica/02-virtio.md`](tecnica/02-virtio.md) §virtio | `../src/virtio.rs` (`device_type`, submódulos como `virtio::blk`/`virtio::net`/`virtio::ninep`) | `virtio::tests`; `virtio-smoke.py` para blk, `net-smoke.py`/`tcp-smoke.py` para net y `9p-smoke.py` para 9p |
 | Extender o revisar virtio-net | [`tecnica/02-virtio.md`](tecnica/02-virtio.md) §virtio-net; [`tecnica/04-errores-tests-estado.md`](tecnica/04-errores-tests-estado.md) §estado | `../src/virtio.rs` (`virtio::net`: IDs PCI, cabecera de 10 bytes, MTU, MAC y features); el `NetDevice` y el driver real viven en `kernel` (`src/virtio_net.rs`), no aquí | Tests de layout en `kernel`; `net-smoke.py`/`tcp-smoke.py` en `kernel-tests` |
@@ -171,17 +172,18 @@ Integración con `kernel`:
   con `LegacyVirtioPci` y `X86PortIo`; las colas, el DMA y el polling viven en
   `kernel`, no en este crate. `virtio::net` y `virtio::ninep` aportan solo las
   constantes y layouts que usan esos drivers.
-- `kernel` usa los parsers ACPI durante el arranque para RSDP, MADT, MCFG y
-  FADT. La integración pendiente sustituirá el recorrido manual del root por
-  `AcpiTables::parse` y emitirá `kernel: iommu dmar units=N` cuando el smoke
-  arranque con `-device intel-iommu`.
+- `kernel` usa los parsers ACPI durante el arranque para RSDP, MADT, MCFG,
+  FADT, `AcpiTables` (FACP/DSDT/SSDT), DMAR y TPM2; `kernel/src/acpi.rs` expone
+  `PciAccess` (ECAM perezoso con fallback legacy) y `nvme`/`e1000e`/`xhci`/
+  `iommu` enumeran la jerarquía PCI. `kernel/src/init.rs` integra IOMMU, TPM2,
+  NVMe, e1000e, xHCI, AHCI y el fallback PS/2.
 - El glue de virtio-input (split-ring, DMA, `EventSink` sobre
   `kernel_gfx::input::EventQueue`, `/dev/input/event0`, `read`/`poll`/
   `EVIOCGNAME`/`EVIOCGBIT`) pertenece a `kernel`; aquí solo viven el protocolo,
   la máquina de estados y el mock.
-- Los controladores NVMe y e1000e sí tienen lógica funcional en esta crate,
-  pero su cableado (DMA real, enumeración PCI, composición y `NetDevice`) vive
-  en `kernel`; xHCI y ACPI siguen en contratos/parsers.
+- Los controladores AHCI, NVMe, e1000e y xHCI tienen lógica funcional en esta
+  crate; su cableado (DMA real, enumeración PCI, composición y adaptadores)
+  vive en `kernel`. ACPI/TPM2 mantienen los parsers y la base testeable.
 
 Reglas de dependencia:
 
@@ -238,9 +240,11 @@ verifican la secuencia exacta de accesos sin ejecutar `in`/`out` reales.
 
 Límites actuales:
 
-- PCI: direcciones, clases, BARs, contrato de config space, transporte legacy
-  `0xCF8/0xCFC` y MSI-X (`pci/msix.rs`); la enumeración completa del bus y ECAM
-  sobre `MCFG` siguen pendientes.
+- PCI/PCIe: ECAM desde `MCFG` (`pci/ecam.rs`), enumeración recursiva
+  (`pci/enumerate.rs`), BARs 32/64 bits, MSI (`pci/msi.rs`) y MSI-X
+  (`pci/msix.rs`) ya están implementados y cableados en `kernel`; falta
+  cablear INTx/IOAPIC (`acpi/irq.rs`) en `kernel` para dispositivos sin
+  MSI/MSI-X.
 - Virtio: split-ring, transporte PCI legacy y moderno, virtio-blk/net/9p y
   protocolos gpu/input; sin anillos packed, virtio-mmio, virtio-fs ni
   notificaciones MSI-X. Los drivers reales de red/9p y el glue de GPU/input
@@ -251,13 +255,26 @@ Límites actuales:
   y `kernel-gfx`.
 - NVMe: controlador por polling con BAR0 MMIO, admin/I/O queues, Identify,
   PRP1/PRP2/PRP list, read/write/flush; el kernel añade MSI-X (vector 0x51) e
-  IOMMU. Sin SGL, varios namespaces ni liberación de DMA.
+  IOMMU. El codec SGL existe en `nvme/sgl.rs` pero no está cableado en la ruta
+  viva; sin varios namespaces ni liberación de DMA.
 - e1000e: 82574L con BAR0 MMIO, MAC, rings legacy, DMA y polling; el kernel
   añade MSI-X (vector 0x50), IRQ, adaptador `NetDevice` y smoke. Sin VLAN,
   offloads, EEPROM/PHY, jumbo ni varias colas.
+- AHCI/SATA: controlador en `ahci/` integrado en `kernel/src/ahci.rs` e
+  `init.rs`, con `/dev/sda` y `/dev/sdaN` y read/write/flush; faltan varios
+  puertos, NCQ y hotplug.
+- PS/2/i8042: integrado como fallback en `kernel/src/input/ps2.rs` con teclado
+  y ratón evdev; faltan extensiones del protocolo y hotplug.
 - xHCI: controlador completo por polling (rings, contextos, slots, puertos,
   teclado boot HID); el kernel añade MSI-X (vector 0x52) e IRQ. Sin hubs,
   streams ni hot-plug.
+- HDA y energía: HDA con CORB/RIRB, codecs y PCM en `hda/`, con adaptador de
+  audio/`/dev/snd/*` pendiente en `kernel`; EC, energía/batería/brillo/
+  thermal/cpufreq/cpuidle/LID y RTC existen como modelos, con cableado
+  SCI/sysfs/input pendiente en `kernel`.
+- Firmware y red física: `firmware.rs` y `nic.rs`/`r8169.rs` están probados en
+  host; faltan los adaptadores VFS/uevent/sysfs y el probe PCI/`NetDevice` en
+  `kernel`.
 - ACPI/TPM2: RSDP/XSDT/RSDT, FACP/DSDT/SSDT, DMAR (DRHD/RMRR/ATSR), MADT,
   MCFG, FADT, tabla `TPM2`, AML mínimo (`\_S5`/`_CRS`/`_PRT`/`_DSM`) y VT-d real
   (`vtd.rs`, dominio identidad, IR, dominios por BDF y fault records). El kernel
@@ -269,19 +286,25 @@ Límites actuales:
   responsabilidades nuevas ya están en `acpi/tables.rs`, `acpi/dmar.rs`,
   `acpi/tpm2.rs` y `acpi/aml.rs`.
 
-Deuda y próximos pasos coherentes con F5/F6:
+Deuda y próximos pasos:
 
-1. Enumeración PCI real con `LegacyPciConfig` y ECAM (`MCFG`) sobre `PhysAddr`.
+1. Cablear INTx/IOAPIC (`acpi/irq.rs`) en `kernel` para dispositivos sin
+   MSI/MSI-X.
 2. Virtio moderno integrado con `VirtioDevice`; virtio-mmio y virtio-fs;
    negociación de features y liberación de DMA en `kernel`.
-3. NVMe: SGL, varios namespaces, varios comandos en vuelo y liberación de DMA.
+3. NVMe: cablear el codec SGL en la ruta viva, varios namespaces, varios
+   comandos en vuelo y liberación de DMA.
 4. xHCI: hubs, varios dispositivos, hot-plug y liberación de DMA.
-5. ACPI/AML: Embedded Controller, power resources, `_PRT` completo y reserva de
+5. AHCI: varios puertos, NCQ y hotplug; PS/2: extensiones del protocolo y
+   hotplug.
+6. HDA/firmware/r8169/energía: adaptadores en `kernel` (`/dev/snd/*`,
+   `/lib/firmware`+sysfs, probe PCI/`NetDevice`, SCI/sysfs/input).
+7. ACPI/AML: Embedded Controller, power resources, `_PRT` completo y reserva de
    regiones; ATS/PRI, aislamiento DMA estricto y RMRR efectivo en VT-d.
-6. TPM2: TIS (start method 6), TPM 1.2, `/dev/tpmrm0`, log TCG2/`tpm_event_log`,
+8. TPM2: TIS (start method 6), TPM 1.2, `/dev/tpmrm0`, log TCG2/`tpm_event_log`,
    sellado/atestación y hardware real.
-7. Fuzzing de descriptores/rings y pruebas QEMU adicionales de virtio/NVMe/
-   e1000e/xHCI/TPM.
+9. Fuzzing de descriptores/rings, pruebas QEMU adicionales de virtio/NVMe/
+   e1000e/xHCI/TPM y validación en hardware físico.
 
 ## Documentos relacionados y mantenimiento
 

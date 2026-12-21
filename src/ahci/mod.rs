@@ -24,7 +24,7 @@ mod controller;
 pub use controller::{
     AHCI_DMA_FRAMES, AhciController, AhciDma, AhciError, AhciInfo, CMD_LIST_OFFSET,
     CMD_TABLE_OFFSET, DATA_OFFSET, DATA_PAGES, FIS_OFFSET, MAX_CHUNK_BYTES, MAX_POLL_ITERATIONS,
-    port_mask_with_devices,
+    port_mask_with_atapi, port_mask_with_devices,
 };
 
 /// Implement [`AhciDma`] for the kernel's contiguous DMA buffer.

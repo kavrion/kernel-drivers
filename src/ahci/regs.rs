@@ -154,7 +154,18 @@ pub mod ata {
     pub const WRITE_DMA_EXT: u8 = 0x35;
     pub const FLUSH_CACHE_EXT: u8 = 0xea;
     pub const IDENTIFY_DEVICE: u8 = 0xec;
+    pub const PACKET: u8 = 0xa0;
     pub const DEVICE_LBA: u8 = 0x40;
+}
+
+/// ATAPI SCSI opcodes and constants used by the packet transport.
+pub mod atapi {
+    pub const READ_10: u8 = 0x28;
+    pub const READ_CAPACITY_10: u8 = 0x25;
+    pub const INQUIRY: u8 = 0x12;
+    pub const DMA_FEATURE: u16 = 1;
+    pub const LOGICAL_BLOCK_BYTES: u32 = 2048;
+    pub const ACMD_OFFSET: usize = 64;
 }
 
 /// Port base offset from ABAR.

@@ -9,8 +9,9 @@ use kernel_core::{KernelError, KernelResult};
 use super::regs::{
     ATAPI_SIGNATURE, CMD_HEADER_SIZE, CMD_TABLE_HEADER_SIZE, FIS_AREA_SIZE, H2D_FIS_BYTES,
     H2D_FIS_DWORDS, MAX_COMMAND_SLOTS, MAX_PORTS, MAX_PRDT_ENTRIES, PORT_STRIDE, PRDT_ENTRY_SIZE,
-    SATA_SIGNATURE, SCTL_DET_RESET, SSTS_DET_ESTABLISHED, SSTS_DET_MASK, ata, build_h2d_fis, cap,
-    cmd, encode_cmd_header, encode_prdt_entry, ghc, hba, is, port, port_base, tfd,
+    SATA_SIGNATURE, SCTL_DET_RESET, SSTS_DET_ESTABLISHED, SSTS_DET_MASK, atapi, ata,
+    build_h2d_fis, cap, cmd, encode_cmd_header, encode_prdt_entry, ghc, hba, header, is, port,
+    port_base, tfd,
 };
 
 /// Frame offset of the command list (one page).
@@ -134,6 +135,13 @@ impl AhciInfo {
     }
 }
 
+/// True when this controller is bound to an ATAPI (packet) device.
+impl<A: MmioAccess, D: AhciDma> AhciController<A, D> {
+    pub fn is_atapi(&self) -> bool {
+        self.info.signature == ATAPI_SIGNATURE
+    }
+}
+
 /// Return a bitmask of active AHCI ports with an attached SATA ATA device.
 pub fn port_mask_with_devices<A: MmioAccess>(regs: &A) -> Result<u32, AhciError> {
     // Controllers such as ICH9 expose a 4 KiB ABAR with only six implemented
@@ -160,8 +168,33 @@ pub fn port_mask_with_devices<A: MmioAccess>(regs: &A) -> Result<u32, AhciError>
         let signature = regs.read_u32(base + port::SIG)?;
         if signature == SATA_SIGNATURE {
             mask |= bit;
-        } else if signature == ATAPI_SIGNATURE {
-            // ATAPI devices are detected but not driven.
+        }
+    }
+    Ok(mask)
+}
+
+/// Return a bitmask of active AHCI ports with an attached ATAPI device.
+pub fn port_mask_with_atapi<A: MmioAccess>(regs: &A) -> Result<u32, AhciError> {
+    if regs.len() < (port_base(0) + PORT_STRIDE as usize) as u64 {
+        return Err(AhciError::Unsupported);
+    }
+    let pi = regs.read_u32(hba::PI)?;
+    let mut mask = 0u32;
+    for port_number in 0..MAX_PORTS {
+        let bit = 1u32 << port_number;
+        if pi & bit == 0 {
+            continue;
+        }
+        let base = port_base(port_number);
+        if regs.len() < (base + PORT_STRIDE as usize) as u64 {
+            continue;
+        }
+        let ssts = regs.read_u32(base + port::SSTS)?;
+        if ssts & SSTS_DET_MASK != SSTS_DET_ESTABLISHED {
+            continue;
+        }
+        if regs.read_u32(base + port::SIG)? == ATAPI_SIGNATURE {
+            mask |= bit;
         }
     }
     Ok(mask)
@@ -209,6 +242,30 @@ impl<A: MmioAccess, D: AhciDma> AhciController<A, D> {
     /// Bind a specific port number.
     pub fn start_port(regs: A, dma: D, port_number: u8) -> Result<Self, AhciError> {
         Self::start_port_with_limits(regs, dma, port_number, MAX_POLL_ITERATIONS, 1_000_000)
+    }
+
+    /// Bind the first AHCI port holding an ATAPI device (CD-ROM/DVD).
+    pub fn start_atapi(regs: A, dma: D) -> Result<Self, AhciError> {
+        Self::start_atapi_with_limits(regs, dma, MAX_POLL_ITERATIONS, 1_000_000)
+    }
+
+    fn start_atapi_with_limits(
+        regs: A,
+        dma: D,
+        poll_limit: u32,
+        reset_limit: u32,
+    ) -> Result<Self, AhciError> {
+        let mask = port_mask_with_atapi(&regs)?;
+        if mask == 0 {
+            return Err(AhciError::NoPort);
+        }
+        let port_number = mask.trailing_zeros() as u8;
+        let controller =
+            Self::start_port_with_limits(regs, dma, port_number, poll_limit, reset_limit)?;
+        if !controller.is_atapi() {
+            return Err(AhciError::Unsupported);
+        }
+        Ok(controller)
     }
 
     fn start_port_with_limits(
@@ -375,7 +432,7 @@ impl<A: MmioAccess, D: AhciDma> AhciController<A, D> {
     fn bring_up(&mut self) -> Result<(), AhciError> {
         self.reset_port_if_needed()?;
         let signature = self.port_u32(port::SIG)?;
-        if signature != SATA_SIGNATURE {
+        if signature != SATA_SIGNATURE && signature != ATAPI_SIGNATURE {
             return Err(AhciError::Unsupported);
         }
         self.info.signature = signature;
@@ -423,7 +480,11 @@ impl<A: MmioAccess, D: AhciDma> AhciController<A, D> {
         if !command_running {
             return Err(AhciError::Timeout);
         }
-        self.identify()?;
+        if signature == ATAPI_SIGNATURE {
+            self.atapi_identify()?;
+        } else {
+            self.identify()?;
+        }
         Ok(())
     }
 
@@ -507,6 +568,76 @@ impl<A: MmioAccess, D: AhciDma> AhciController<A, D> {
         Ok(())
     }
 
+    /// Issue one ATAPI PACKET command with the 12-byte SCSI CDB.
+    fn atapi_packet(
+        &mut self,
+        cdb: &[u8; 12],
+        write: bool,
+        prdt: &[(u64, u32)],
+    ) -> Result<(), AhciError> {
+        if prdt.len() > MAX_PRDT_ENTRIES {
+            return Err(AhciError::InvalidArgument);
+        }
+        let fis = build_h2d_fis(ata::PACKET, write, 0, 0, atapi::DMA_FEATURE, 0);
+        self.zero_dma(CMD_LIST_OFFSET, CMD_HEADER_SIZE)?;
+        self.zero_dma(CMD_TABLE_OFFSET, CMD_TABLE_HEADER_SIZE)?;
+        let mut cfis = [0u8; 64];
+        cfis[..H2D_FIS_BYTES].copy_from_slice(&fis);
+        self.dma.write(CMD_TABLE_OFFSET, &cfis)?;
+        let mut acmd = [0u8; 16];
+        acmd[..12].copy_from_slice(cdb);
+        self.dma
+            .write(CMD_TABLE_OFFSET + atapi::ACMD_OFFSET, &acmd)?;
+        for (index, &(address, count)) in prdt.iter().enumerate() {
+            let entry = encode_prdt_entry(address, count);
+            let mut bytes = [0u8; PRDT_ENTRY_SIZE];
+            for (word_index, word) in entry.iter().enumerate() {
+                bytes[word_index * 4..word_index * 4 + 4]
+                    .copy_from_slice(&word.to_le_bytes());
+            }
+            self.dma.write(
+                CMD_TABLE_OFFSET + CMD_TABLE_HEADER_SIZE + index * PRDT_ENTRY_SIZE,
+                &bytes,
+            )?;
+        }
+        let mut header_words = encode_cmd_header(
+            H2D_FIS_DWORDS,
+            write,
+            prdt.len() as u16,
+            self.dma.phys().get() + CMD_TABLE_OFFSET as u64,
+        );
+        header_words[0] |= header::ATAPI;
+        let mut header_bytes = [0u8; CMD_HEADER_SIZE];
+        for (word_index, word) in header_words.iter().enumerate() {
+            header_bytes[word_index * 4..word_index * 4 + 4]
+                .copy_from_slice(&word.to_le_bytes());
+        }
+        self.dma.write(CMD_LIST_OFFSET, &header_bytes)?;
+        self.submit_slot()
+    }
+
+    fn atapi_identify(&mut self) -> Result<(), AhciError> {
+        let mut cdb = [0u8; 12];
+        cdb[0] = atapi::READ_CAPACITY_10;
+        let data_phys = self.dma.phys().get() + DATA_OFFSET as u64;
+        self.atapi_packet(&cdb, false, &[(data_phys, 8)])?;
+        let mut bytes = [0u8; 8];
+        self.dma.read(DATA_OFFSET, &mut bytes)?;
+        let last_lba = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        let block_bytes = u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+        if block_bytes != atapi::LOGICAL_BLOCK_BYTES && block_bytes != LOGICAL_SECTOR_SIZE {
+            return Err(AhciError::Unsupported);
+        }
+        if last_lba == u32::MAX {
+            return Err(AhciError::Unsupported);
+        }
+        let blocks = u64::from(last_lba) + 1;
+        self.info.sectors = blocks;
+        self.info.sector_size = block_bytes;
+        self.info.lba48 = false;
+        Ok(())
+    }
+
     fn parse_identify(&mut self, bytes: &[u8; 512]) -> Result<(), AhciError> {
         let word =
             |index: usize| -> u16 { u16::from_le_bytes([bytes[index * 2], bytes[index * 2 + 1]]) };
@@ -548,6 +679,9 @@ impl<A: MmioAccess, D: AhciDma> AhciController<A, D> {
 
     /// Read `buf.len()` bytes at byte offset `offset` (512-byte aligned).
     pub fn read(&mut self, offset: u64, buf: &mut [u8]) -> Result<(), AhciError> {
+        if self.is_atapi() {
+            return self.atapi_read(offset, buf);
+        }
         if buf.is_empty()
             || !offset.is_multiple_of(LOGICAL_SECTOR_SIZE as u64)
             || !buf.len().is_multiple_of(LOGICAL_SECTOR_SIZE as usize)
@@ -582,8 +716,62 @@ impl<A: MmioAccess, D: AhciDma> AhciController<A, D> {
         Ok(())
     }
 
+    fn atapi_read(&mut self, offset: u64, buf: &mut [u8]) -> Result<(), AhciError> {
+        let block_size = u64::from(self.info.sector_size);
+        if block_size == 0
+            || buf.is_empty()
+            || !offset.is_multiple_of(block_size)
+            || !(buf.len() as u64).is_multiple_of(block_size)
+        {
+            return Err(AhciError::InvalidArgument);
+        }
+        let capacity = self
+            .info
+            .sectors
+            .saturating_mul(u64::from(self.info.sector_size));
+        if offset
+            .checked_add(buf.len() as u64)
+            .is_none_or(|end| end > capacity)
+        {
+            return Err(AhciError::InvalidArgument);
+        }
+        let blocks_per_chunk = (MAX_CHUNK_BYTES as u64 / block_size).max(1);
+        let chunk_bytes = usize::try_from(blocks_per_chunk * block_size)
+            .map_err(|_| AhciError::InvalidArgument)?;
+        let data_phys = self.dma.phys().get() + DATA_OFFSET as u64;
+        let mut done = 0usize;
+        while done < buf.len() {
+            let chunk_len = (buf.len() - done).min(chunk_bytes);
+            let blocks = chunk_len as u64 / block_size;
+            let lba = (offset + done as u64) / block_size;
+            if lba > u64::from(u32::MAX) || blocks > u16::MAX as u64 {
+                return Err(AhciError::InvalidArgument);
+            }
+            let lba32 = lba as u32;
+            let count16 = blocks as u16;
+            let mut cdb = [0u8; 12];
+            cdb[0] = atapi::READ_10;
+            cdb[2] = (lba32 >> 24) as u8;
+            cdb[3] = (lba32 >> 16) as u8;
+            cdb[4] = (lba32 >> 8) as u8;
+            cdb[5] = lba32 as u8;
+            cdb[7] = (count16 >> 8) as u8;
+            cdb[8] = count16 as u8;
+            let mut prdt = [(0u64, 0u32); DATA_PAGES];
+            let count = build_prdt(&mut prdt, data_phys, chunk_len);
+            self.atapi_packet(&cdb, false, &prdt[..count])?;
+            self.dma
+                .read(DATA_OFFSET, &mut buf[done..done + chunk_len])?;
+            done += chunk_len;
+        }
+        Ok(())
+    }
+
     /// Write `data` at byte offset `offset` (512-byte aligned).
     pub fn write(&mut self, offset: u64, data: &[u8]) -> Result<(), AhciError> {
+        if self.is_atapi() {
+            return Err(AhciError::Unsupported);
+        }
         if data.is_empty()
             || !offset.is_multiple_of(LOGICAL_SECTOR_SIZE as u64)
             || !data.len().is_multiple_of(LOGICAL_SECTOR_SIZE as usize)
@@ -619,6 +807,9 @@ impl<A: MmioAccess, D: AhciDma> AhciController<A, D> {
 
     /// Flush the device write cache (`FLUSH CACHE EXT`).
     pub fn flush(&mut self) -> Result<(), AhciError> {
+        if self.is_atapi() {
+            return Ok(());
+        }
         let fis = build_h2d_fis(ata::FLUSH_CACHE_EXT, false, 0, 0, 0, 0);
         self.prepare_slot(&fis, false, &[])?;
         self.submit_slot()

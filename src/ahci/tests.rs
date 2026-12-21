@@ -55,6 +55,7 @@ struct MockRegs {
     fail_next: bool,
     never_complete: bool,
     reset_requested: bool,
+    atapi: bool,
 }
 
 impl MockRegs {
@@ -79,7 +80,21 @@ impl MockRegs {
             fail_next: false,
             never_complete: false,
             reset_requested: false,
+            atapi: false,
         }
+    }
+
+    fn with_atapi(mut self, atapi: bool) -> Self {
+        self.atapi = atapi;
+        if atapi {
+            for port_number in 0..2u8 {
+                let base = port_base(port_number);
+                if self.get(base + port::SSTS) & SSTS_DET_MASK == SSTS_DET_ESTABLISHED {
+                    self.set(base + port::SIG, ATAPI_SIGNATURE);
+                }
+            }
+        }
+        self
     }
 
     fn get(&self, offset: usize) -> u32 {
@@ -124,6 +139,32 @@ impl MockRegs {
         {
             let mut buffer = self.data.borrow_mut();
             match opcode {
+                ata::PACKET => {
+                    let cdb = &data[table + atapi::ACMD_OFFSET..table + atapi::ACMD_OFFSET + 12];
+                    {
+                        let mut log = self.log.borrow_mut();
+                        log.opcode = Some(cdb[0]);
+                    }
+                    match cdb[0] {
+                        atapi::READ_CAPACITY_10 => {
+                            let lba: u32 = 65_535;
+                            buffer[data_offset..data_offset + 4]
+                                .copy_from_slice(&lba.to_be_bytes());
+                            buffer[data_offset + 4..data_offset + 8]
+                                .copy_from_slice(&2048u32.to_be_bytes());
+                        }
+                        atapi::READ_10 => {
+                            let lba = u32::from_be_bytes([cdb[2], cdb[3], cdb[4], cdb[5]]) as u64;
+                            let blocks = u16::from_be_bytes([cdb[7], cdb[8]]) as usize;
+                            let len = blocks * 2048;
+                            for index in 0..len {
+                                let sector = (index / 2048) as u64 + lba;
+                                buffer[data_offset + index] = (sector & 0xff) as u8;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 ata::IDENTIFY_DEVICE => {
                     let identify = build_identify(131_072);
                     buffer[data_offset..data_offset + 512].copy_from_slice(&identify);
@@ -504,4 +545,45 @@ fn layout_constants_and_fis_encoding() {
     assert_ne!(prdt[3] & PRDT_INTERRUPT, 0);
     assert_eq!(port_base(0), 0x100);
     assert_eq!(port_base(1), 0x180);
+}
+
+#[test]
+fn identifies_atapi_cd_and_reads_blocks() {
+    let data: SharedBuffer = Rc::new(RefCell::new(vec![0u8; AHCI_DMA_FRAMES * PAGE_SIZE]));
+    let log: SharedLog = Rc::new(RefCell::new(Log::default()));
+    let regs = MockRegs::new(0b01, data.clone(), log.clone()).with_atapi(true);
+    let dma = MockDma {
+        phys: 0x100000,
+        data: data.clone(),
+    };
+    let mut controller = AhciController::start_atapi(regs, dma).unwrap();
+    assert!(controller.is_atapi());
+    assert_eq!(controller.info().signature, ATAPI_SIGNATURE);
+    assert_eq!(controller.info().sectors, 65_536);
+    assert_eq!(controller.info().sector_size, 2048);
+    assert_eq!(log.borrow().opcode, Some(atapi::READ_CAPACITY_10));
+
+    let mut buffer = vec![0u8; 4096];
+    controller.read(2048, &mut buffer).unwrap();
+    assert_eq!(log.borrow().opcode, Some(atapi::READ_10));
+    assert_eq!(buffer[0], 1);
+    assert_eq!(buffer[2048], 2);
+    assert_eq!(
+        controller.read(1, &mut buffer),
+        Err(AhciError::InvalidArgument)
+    );
+    assert_eq!(
+        controller.write(0, &[0u8; 2048]),
+        Err(AhciError::Unsupported)
+    );
+    assert!(controller.flush().is_ok());
+}
+
+#[test]
+fn atapi_port_mask_is_separate_from_sata() {
+    let data: SharedBuffer = Rc::new(RefCell::new(vec![0u8; 0x1000]));
+    let log: SharedLog = Rc::new(RefCell::new(Log::default()));
+    let regs = MockRegs::new(0b11, data, log).with_atapi(true);
+    assert_eq!(port_mask_with_devices(&regs).unwrap(), 0);
+    assert_eq!(port_mask_with_atapi(&regs).unwrap(), 0b11);
 }

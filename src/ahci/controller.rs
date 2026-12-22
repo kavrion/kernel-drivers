@@ -9,9 +9,8 @@ use kernel_core::{KernelError, KernelResult};
 use super::regs::{
     ATAPI_SIGNATURE, CMD_HEADER_SIZE, CMD_TABLE_HEADER_SIZE, FIS_AREA_SIZE, H2D_FIS_BYTES,
     H2D_FIS_DWORDS, MAX_COMMAND_SLOTS, MAX_PORTS, MAX_PRDT_ENTRIES, PORT_STRIDE, PRDT_ENTRY_SIZE,
-    SATA_SIGNATURE, SCTL_DET_RESET, SSTS_DET_ESTABLISHED, SSTS_DET_MASK, atapi, ata,
-    build_h2d_fis, cap, cmd, encode_cmd_header, encode_prdt_entry, ghc, hba, header, is, port,
-    port_base, tfd,
+    SATA_SIGNATURE, SCTL_DET_RESET, SSTS_DET_ESTABLISHED, SSTS_DET_MASK, ata, atapi, build_h2d_fis,
+    cap, cmd, encode_cmd_header, encode_prdt_entry, ghc, hba, header, is, port, port_base, tfd,
 };
 
 /// Frame offset of the command list (one page).
@@ -592,8 +591,7 @@ impl<A: MmioAccess, D: AhciDma> AhciController<A, D> {
             let entry = encode_prdt_entry(address, count);
             let mut bytes = [0u8; PRDT_ENTRY_SIZE];
             for (word_index, word) in entry.iter().enumerate() {
-                bytes[word_index * 4..word_index * 4 + 4]
-                    .copy_from_slice(&word.to_le_bytes());
+                bytes[word_index * 4..word_index * 4 + 4].copy_from_slice(&word.to_le_bytes());
             }
             self.dma.write(
                 CMD_TABLE_OFFSET + CMD_TABLE_HEADER_SIZE + index * PRDT_ENTRY_SIZE,
@@ -609,8 +607,7 @@ impl<A: MmioAccess, D: AhciDma> AhciController<A, D> {
         header_words[0] |= header::ATAPI;
         let mut header_bytes = [0u8; CMD_HEADER_SIZE];
         for (word_index, word) in header_words.iter().enumerate() {
-            header_bytes[word_index * 4..word_index * 4 + 4]
-                .copy_from_slice(&word.to_le_bytes());
+            header_bytes[word_index * 4..word_index * 4 + 4].copy_from_slice(&word.to_le_bytes());
         }
         self.dma.write(CMD_LIST_OFFSET, &header_bytes)?;
         self.submit_slot()

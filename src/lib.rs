@@ -35,12 +35,19 @@ extern crate alloc;
 extern crate std;
 
 pub mod acpi;
+pub mod ahci;
 pub mod driver;
 pub mod e1000e;
+pub mod firmware;
+pub mod hda;
+pub mod i8042;
+pub mod nic;
 pub mod nvme;
 pub mod pci;
+pub mod r8169;
 pub mod rtc;
 pub mod tpm2;
+pub mod usb;
 pub mod virtio;
 pub mod virtio_gpu;
 pub mod virtio_input;
@@ -54,6 +61,9 @@ pub use acpi::{
     Rsdp, SsdtList, TPM2_SIGNATURE, TPM2_START_METHOD_CRB, TPM2_START_METHOD_TIS, TableHeader,
     TableRef, Tpm2, Tpm2LogArea,
 };
+pub use ahci::{
+    AHCI_DMA_FRAMES, AhciController, AhciDma, AhciError, AhciInfo, DATA_PAGES, MAX_CHUNK_BYTES,
+};
 pub use driver::{
     Bus, Class, Device, DeviceId, DeviceResources, DmaRegion, Driver, IoRegion, MmioRegion, PortIo,
     X86PortIo,
@@ -62,13 +72,36 @@ pub use e1000e::{
     Dma as E1000eDma, E1000e, E1000eError, E1000eStats, InitOptions as E1000eInitOptions,
     ServiceReport as E1000eServiceReport,
 };
+pub use firmware::{
+    FirmwareError, FirmwareLoader, FirmwareRequest, FirmwareSource, FirmwareState,
+    MAX_FIRMWARE_BYTES, MAX_FIRMWARE_REQUESTS, candidate_paths, load_from_source, request_and_load,
+    uevent_message, validate_name as validate_firmware_name,
+};
+pub use hda::{
+    BDL_OFFSET, CORB_OFFSET, DATA_OFFSET, HDA_DMA_FRAMES, HdaCodecInfo, HdaController, HdaDma,
+    HdaError, HdaPinConfig, HdaStreamInfo, HdaWidget, RIRB_OFFSET, StreamFormat, WidgetType,
+    amp_param, decode_pin_config, encode_stream_format, encode_verb, encode_verb_long,
+    parse_audio_widget_cap,
+};
+pub use i8042::{
+    I8042, I8042Info, MouseReport, Ps2Error, Ps2Event, Ps2EventKind, Ps2Events, Ps2Keyboard,
+    Ps2Mouse,
+};
+pub use nic::{SUPPORTED_WIRED_FAMILIES, WifiFamily, WiredNic, classify_wifi, classify_wired};
+pub use nvme::sgl::{SGL_DESCRIPTOR_SIZE, SglDescriptor};
 pub use nvme::{
     Completion, CompletionQueue, CompletionStatus, IdentifyController, NvmeCommand, NvmeController,
     NvmeDma, NvmeError, NvmeInfo, SubmissionQueue, decode_completion, encode_command,
     encode_completion,
 };
-pub use pci::{Bar, LegacyPciConfig, PciAddress, PciClass, PciConfig};
-pub use rtc::{CmosRtc, RtcDateTime, RtcError, RtcRegisters};
+pub use pci::{
+    Bar, EcamConfig, EcamRegion, LegacyPciConfig, PciAddress, PciClass, PciConfig, PciEnumerator,
+    PciInventory, PciScanConfig,
+};
+pub use r8169::{
+    DMA_BYTES as R8169_DMA_BYTES, DMA_FRAMES as R8169_DMA_FRAMES, R8169, R8169Error, R8169Stats,
+};
+pub use rtc::{CmosRtc, RtcAlarm, RtcDateTime, RtcError, RtcRegisters};
 pub use tpm2::{
     CrbDriver, CrbLayout, MMIO_WINDOW_SIZE, PcrSelection, TisTransport, TpmCapabilityResponse,
     TpmDigest, TpmError, TpmPcrReadResponse, TpmProperty, TpmResponseHeader, TpmResult,

@@ -14,9 +14,10 @@ DCBAA/scratchpads, slots, contextos, puertos, transferencias de control y
 teclado boot HID) listo para `qemu-xhci`/`usb-kbd`; parsers DMAR (VT-d) y TPM2,
 descubrimiento ACPI XSDT/RSDT y base TPM2 CRB host-testeables; el kernel añade
 MSI-X/IRQ e IOMMU a NVMe/e1000e/xHCI, integra `kernel/src/tpm.rs` (ACPI TPM2,
-PCR 16, `/dev/tpm0`) y la suite de host suma 299 tests. El DMA real de
+PCR 16, `/dev/tpm0`) y la suite de host suma 395 tests. El DMA real de
 NVMe/e1000e se asigna en el kernel; `kernel-drivers` sigue sin `unsafe` y sin
-crates externos.
+crates externos. La matriz mínima de equipos, la política de no soportados y el
+estado de integración de hardware están en [`docs/hardware-soportado.md`](docs/hardware-soportado.md).
 
 | Documento | Contenido |
 |---|---|
@@ -25,6 +26,7 @@ crates externos.
 | [`docs/interfaz/virtio.md`](docs/interfaz/virtio.md) | API de virtio, virtio-input, transportes PCI legacy/moderno y virtio-gpu. |
 | [`docs/interfaz/nvme-xhci-acpi.md`](docs/interfaz/nvme-xhci-acpi.md) | API de NVMe, xHCI y ACPI. |
 | [`docs/interfaz/e1000e.md`](docs/interfaz/e1000e.md) | API de e1000e, adaptador `NetDevice` integrado y smoke QEMU. |
+| [`docs/hardware-soportado.md`](docs/hardware-soportado.md) | Matriz mínima de equipos, política de no soportados y estado de integración de hardware. |
 | [`docs/estado-y-roadmap.md`](docs/estado-y-roadmap.md) | Estado por subsistema, recuento de tests y próximos pasos. |
 | [`docs/build-y-testing.md`](docs/build-y-testing.md) | Comandos de test, check y clippy. |
 | [`docs/tecnica.md`](docs/tecnica.md) | Índice breve de los dominios técnicos. |

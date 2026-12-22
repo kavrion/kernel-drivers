@@ -20,14 +20,18 @@ pub const CMOS_DATA_PORT: u16 = 0x71;
 /// CMOS register addresses used by the RTC.
 pub mod reg {
     pub const SECONDS: u8 = 0x00;
+    pub const ALARM_SECONDS: u8 = 0x01;
     pub const MINUTES: u8 = 0x02;
+    pub const ALARM_MINUTES: u8 = 0x03;
     pub const HOURS: u8 = 0x04;
+    pub const ALARM_HOURS: u8 = 0x05;
     pub const WEEKDAY: u8 = 0x06;
     pub const DAY: u8 = 0x07;
     pub const MONTH: u8 = 0x08;
     pub const YEAR: u8 = 0x09;
     pub const STATUS_A: u8 = 0x0a;
     pub const STATUS_B: u8 = 0x0b;
+    pub const STATUS_C: u8 = 0x0c;
     /// Century register (BCD or binary, depending on status B).
     pub const CENTURY: u8 = 0x32;
 }
@@ -38,6 +42,12 @@ const STATUS_A_UIP: u8 = 1 << 7;
 const STATUS_B_BINARY: u8 = 1 << 2;
 /// Status register B: 24-hour mode instead of 12-hour mode.
 const STATUS_B_24_HOUR: u8 = 1 << 1;
+/// Status register B: alarm interrupt enable.
+const STATUS_B_AIE: u8 = 1 << 5;
+/// Status register C: interrupt request flag (cleared by reading).
+const STATUS_C_IRQF: u8 = 1 << 7;
+/// Alarm register top bits meaning "do not care".
+const ALARM_DONT_CARE: u8 = 0xc0;
 /// Index-port bit that masks NMIs while the index/data pair is accessed.
 const NMI_DISABLE: u8 = 1 << 7;
 
@@ -62,6 +72,8 @@ pub enum RtcError {
     Unstable,
     /// A BCD digit, field range or calendar date is invalid.
     InvalidDate,
+    /// Alarm field is out of range.
+    InvalidAlarm,
 }
 
 /// A validated civil date and time read from the RTC.
@@ -112,6 +124,27 @@ impl RtcDateTime {
         }
         if self.hour > 23 || self.minute > 59 || self.second > 59 {
             return Err(RtcError::InvalidDate);
+        }
+        Ok(())
+    }
+}
+
+/// Daily RTC alarm (`hour:minute:second`; `None` matches every value).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RtcAlarm {
+    pub hour: Option<u8>,
+    pub minute: Option<u8>,
+    pub second: Option<u8>,
+}
+
+impl RtcAlarm {
+    /// Validate the alarm fields (`hour < 24`, `minute/second < 60`).
+    pub fn validate(self) -> Result<(), RtcError> {
+        if self.hour.is_some_and(|value| value > 23)
+            || self.minute.is_some_and(|value| value > 59)
+            || self.second.is_some_and(|value| value > 59)
+        {
+            return Err(RtcError::InvalidAlarm);
         }
         Ok(())
     }
@@ -235,6 +268,99 @@ impl<P: PortIo> CmosRtc<P> {
         self.read_datetime()?.unix_seconds()
     }
 
+    /// Read the daily alarm registers, decoding BCD/binary and 12/24h modes.
+    pub fn read_alarm(&mut self) -> Result<RtcAlarm, RtcError> {
+        let status_b = self.read_register(reg::STATUS_B);
+        let binary = status_b & STATUS_B_BINARY != 0;
+        let hour_24 = status_b & STATUS_B_24_HOUR != 0;
+
+        let decode_hour = |raw: u8| -> Result<Option<u8>, RtcError> {
+            if raw & ALARM_DONT_CARE == ALARM_DONT_CARE {
+                return Ok(None);
+            }
+            let value = decode_field(raw & 0x7f, binary)?;
+            let hour = if hour_24 {
+                value
+            } else {
+                if !(1..=12).contains(&value) {
+                    return Err(RtcError::InvalidAlarm);
+                }
+                let pm = raw & 0x80 != 0;
+                (value % 12) + if pm { 12 } else { 0 }
+            };
+            if hour > 23 {
+                return Err(RtcError::InvalidAlarm);
+            }
+            Ok(Some(hour))
+        };
+        let decode_simple = |raw: u8, max: u8| -> Result<Option<u8>, RtcError> {
+            if raw & ALARM_DONT_CARE == ALARM_DONT_CARE {
+                return Ok(None);
+            }
+            let value = decode_field(raw & 0x7f, binary)?;
+            if value > max {
+                return Err(RtcError::InvalidAlarm);
+            }
+            Ok(Some(value))
+        };
+
+        let alarm = RtcAlarm {
+            hour: decode_hour(self.read_register(reg::ALARM_HOURS))?,
+            minute: decode_simple(self.read_register(reg::ALARM_MINUTES), 59)?,
+            second: decode_simple(self.read_register(reg::ALARM_SECONDS), 59)?,
+        };
+        Ok(alarm)
+    }
+
+    /// Program the daily alarm registers.
+    pub fn write_alarm(&mut self, alarm: RtcAlarm) -> Result<(), RtcError> {
+        alarm.validate()?;
+        let status_b = self.read_register(reg::STATUS_B);
+        let binary = status_b & STATUS_B_BINARY != 0;
+        let hour_24 = status_b & STATUS_B_24_HOUR != 0;
+        self.write_register(reg::STATUS_B, status_b & !STATUS_B_AIE);
+        let encode_field = |value: u8| -> u8 { if binary { value } else { bcd(value) } };
+        let hour = match alarm.hour {
+            None => ALARM_DONT_CARE,
+            Some(hour) if hour_24 => encode_field(hour),
+            Some(hour) => {
+                let mut value = encode_field(if hour % 12 == 0 { 12 } else { hour % 12 });
+                if hour >= 12 {
+                    value |= 0x80;
+                }
+                value
+            }
+        };
+        self.write_register(reg::ALARM_HOURS, hour);
+        self.write_register(
+            reg::ALARM_MINUTES,
+            alarm.minute.map(encode_field).unwrap_or(ALARM_DONT_CARE),
+        );
+        self.write_register(
+            reg::ALARM_SECONDS,
+            alarm.second.map(encode_field).unwrap_or(ALARM_DONT_CARE),
+        );
+        self.write_register(reg::STATUS_B, status_b);
+        Ok(())
+    }
+
+    /// Enable or disable the RTC alarm interrupt (`STATUS_B.AIE`).
+    pub fn set_alarm_interrupt(&mut self, enabled: bool) -> Result<(), RtcError> {
+        let status_b = self.read_register(reg::STATUS_B);
+        let updated = if enabled {
+            status_b | STATUS_B_AIE
+        } else {
+            status_b & !STATUS_B_AIE
+        };
+        self.write_register(reg::STATUS_B, updated);
+        Ok(())
+    }
+
+    /// Read and clear the RTC interrupt request flag (`STATUS_C.IRQF`).
+    pub fn alarm_pending(&mut self) -> bool {
+        self.read_register(reg::STATUS_C) & STATUS_C_IRQF != 0
+    }
+
     fn read_snapshot(&mut self) -> Result<RtcRegisters, RtcError> {
         self.wait_not_updating()?;
         let status_b = self.read_register(reg::STATUS_B);
@@ -273,6 +399,16 @@ impl<P: PortIo> CmosRtc<P> {
         self.io.outb(CMOS_INDEX_PORT, 0);
         value
     }
+
+    fn write_register(&mut self, register: u8, value: u8) {
+        self.io.outb(CMOS_INDEX_PORT, NMI_DISABLE | register);
+        self.io.outb(CMOS_DATA_PORT, value);
+        self.io.outb(CMOS_INDEX_PORT, 0);
+    }
+}
+
+fn bcd(value: u8) -> u8 {
+    ((value / 10) << 4) | (value % 10)
 }
 
 fn decode_field(value: u8, binary: bool) -> Result<u8, RtcError> {
@@ -525,6 +661,10 @@ mod tests {
         }
 
         fn outb(&mut self, port: u16, value: u8) {
+            if port == CMOS_DATA_PORT {
+                self.registers.insert(self.index & 0x7f, value);
+                return;
+            }
             assert_eq!(port, CMOS_INDEX_PORT);
             // Every register selection masks NMI; the trailing zero re-enables
             // it without reading the data port.
@@ -563,5 +703,92 @@ mod tests {
         let mut rtc = CmosRtc::new(cmos);
         assert_eq!(rtc.read_datetime(), Err(RtcError::UpdateTimeout));
         assert_eq!(rtc.io().data_reads, UIP_POLL_LIMIT);
+    }
+
+    #[test]
+    fn alarm_registers_decode_and_program() {
+        let cmos = MockCmos::with(&[
+            (reg::STATUS_B, 0),
+            (reg::ALARM_HOURS, 0x80 | bcd(7)),
+            (reg::ALARM_MINUTES, ALARM_DONT_CARE),
+            (reg::ALARM_SECONDS, bcd(30)),
+        ]);
+        let mut rtc = CmosRtc::new(cmos);
+        assert_eq!(
+            rtc.read_alarm().unwrap(),
+            RtcAlarm {
+                hour: Some(19),
+                minute: None,
+                second: Some(30)
+            }
+        );
+        let alarm = RtcAlarm {
+            hour: Some(13),
+            minute: Some(45),
+            second: None,
+        };
+        rtc.write_alarm(alarm).unwrap();
+        let cmos = rtc.io();
+        assert_eq!(
+            cmos.registers.get(&reg::ALARM_HOURS),
+            Some(&(0x80 | bcd(1)))
+        );
+        assert_eq!(cmos.registers.get(&reg::ALARM_MINUTES), Some(&bcd(45)));
+        assert_eq!(
+            cmos.registers.get(&reg::ALARM_SECONDS),
+            Some(&ALARM_DONT_CARE)
+        );
+        assert_eq!(
+            rtc.read_alarm().unwrap(),
+            RtcAlarm {
+                hour: Some(13),
+                minute: Some(45),
+                second: None
+            }
+        );
+        assert_eq!(
+            rtc.write_alarm(RtcAlarm {
+                hour: Some(24),
+                minute: None,
+                second: None
+            }),
+            Err(RtcError::InvalidAlarm)
+        );
+    }
+
+    #[test]
+    fn alarm_binary_12_hour_and_interrupt_controls() {
+        let cmos = MockCmos::with(&[
+            (reg::STATUS_B, STATUS_B_BINARY),
+            (reg::ALARM_HOURS, ALARM_DONT_CARE),
+            (reg::ALARM_MINUTES, 15),
+            (reg::ALARM_SECONDS, ALARM_DONT_CARE),
+            (reg::STATUS_C, STATUS_C_IRQF),
+        ]);
+        let mut rtc = CmosRtc::new(cmos);
+        assert_eq!(
+            rtc.read_alarm().unwrap(),
+            RtcAlarm {
+                hour: None,
+                minute: Some(15),
+                second: None
+            }
+        );
+        rtc.write_alarm(RtcAlarm {
+            hour: Some(0),
+            minute: Some(5),
+            second: Some(0),
+        })
+        .unwrap();
+        let cmos = rtc.io();
+        assert_eq!(cmos.registers.get(&reg::ALARM_HOURS), Some(&12));
+        assert_eq!(cmos.registers.get(&reg::ALARM_MINUTES), Some(&5));
+        rtc.set_alarm_interrupt(true).unwrap();
+        assert_ne!(rtc.io().registers[&reg::STATUS_B] & STATUS_B_AIE, 0);
+        rtc.set_alarm_interrupt(false).unwrap();
+        assert_eq!(rtc.io().registers[&reg::STATUS_B] & STATUS_B_AIE, 0);
+        assert!(rtc.alarm_pending());
+        assert_eq!(rtc.read_alarm().unwrap().hour, Some(0));
+        assert_eq!(rtc.read_alarm().err(), None);
     }
 }

@@ -12,11 +12,24 @@ use kernel_core::{KernelError, KernelResult};
 
 pub mod aml;
 pub mod dmar;
+pub mod ec;
+pub mod irq;
+pub mod power;
 mod tables;
 pub mod tpm2;
 
 pub use dmar::{
     Atsr, DMAR_SIGNATURE, DeviceScope, DeviceScopes, Dmar, DmarUnit, DmarUnits, Drhd, Rmrr,
+};
+pub use ec::{EcController, EcError, EcStatus};
+pub use irq::{
+    InterruptOverride, IntxRoute, IoApic, IoApicEntry, MadtRouting, PciIntx, PrtEntry, PrtSource,
+    parse_prt, route_intx,
+};
+pub use power::{
+    AcAdapter, Backlight, BatteryInfo, BatteryState, CpuFreqTable, CpuGovernor, CpuIdleState,
+    DEFAULT_IDLE_STATES, FadtPower, LidState, Pm1Controller, PowerEvent, ThermalLevel, ThermalZone,
+    select_idle_state,
 };
 pub use tables::{AcpiTables, MAX_ROOT_ENTRIES, MAX_SSDT, RootTableKind, SsdtList, TableRef};
 pub use tpm2::{TPM2_SIGNATURE, TPM2_START_METHOD_CRB, TPM2_START_METHOD_TIS, Tpm2, Tpm2LogArea};

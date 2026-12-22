@@ -9,6 +9,7 @@
 use core::fmt;
 
 mod controller;
+pub mod sgl;
 
 pub use controller::{
     ADMIN_QUEUE_DEPTH, DATA_PAGES, IO_QUEUE_DEPTH, IO_QUEUE_ID, LOGICAL_BLOCK_SIZE, MAX_IO_BYTES,
